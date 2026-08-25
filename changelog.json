@@ -9,13 +9,14 @@
       "Barra superiore per avviso aggiornamento disponibile rilevato automaticamente",
       "Vista Database Tabella: pulsante schermo intero per la pivot",
       "Database Tabella: colonna nomi/mesi con tinta leggera come metriche e valori zero sbiaditi",
-      "Database Tabella: colonne nomi e mesi stesso colore delle metriche"
+      "Database Tabella: colonne nomi e mesi stesso colore delle metriche",
+      "Database Tabella: celle Nomi/Mesi opache stesso colore delle intestazioni"
     ],
     "bugfix": [
       "Fix tasto Scarica aggiornamento: ora scarica ZIP su file:// e forza reload con bypass cache su http(s)",
       "Fix import Backup Completo: sostituzione totale invece di raddoppio dati"
     ],
-    "commit": "e8b3d38"
+    "commit": "5602140"
   },
   {
     "version": "v1.26",

@@ -1134,8 +1134,8 @@ input:checked + .slider:before {
     position: sticky;
     left: 0;
     z-index: 3;
-    background: var(--bg-surface);
-    background-color: var(--bg-surface);
+    background: var(--bg-base);
+    background-color: var(--bg-base);
     text-align: left;
     font-weight: 600;
     width: 150px;
@@ -1164,8 +1164,8 @@ input:checked + .slider:before {
     position: sticky;
     left: 150px;
     z-index: 3;
-    background: var(--bg-surface);
-    background-color: var(--bg-surface);
+    background: var(--bg-base);
+    background-color: var(--bg-base);
     text-align: center;
     width: 72px;
     min-width: 64px;
@@ -1184,22 +1184,27 @@ input:checked + .slider:before {
     background-color: var(--bg-base);
     box-shadow: 1px 1px 0 var(--border);
 }
-/* Colonne sticky (Nomi/Mesi) stesso colore delle metriche */
+/* Celle valori Nomi/Mesi: stesso colore opaco delle colonne in cima (var(--bg-base)), non trasparenti */
 .db-pivot-table td:first-child,
 .db-pivot-table td:nth-child(2) {
-    background: var(--bg-surface);
-    background-color: var(--bg-surface);
+    background: var(--bg-base);
+    background-color: var(--bg-base);
 }
-/* Fix trasparenza su righe alternate/hover per colonne sticky: stesso colore delle metriche */
+/* Righe pari e hover per colonne sticky: mantengono opacità piena su var(--bg-base) */
 .db-pivot-table tbody tr:nth-child(even) td:first-child,
 .db-pivot-table tbody tr:nth-child(even) td:nth-child(2) {
-    background: rgba(127,127,127,0.04);
-    background-color: rgba(127,127,127,0.04);
+    background: var(--bg-base);
+    background-color: var(--bg-base);
 }
 .db-pivot-table tbody tr:hover td:first-child,
 .db-pivot-table tbody tr:hover td:nth-child(2) {
-    background: var(--bg-surface-hover);
-    background-color: var(--bg-surface-hover);
+    background: var(--bg-base);
+    background-color: var(--bg-base);
+    filter: brightness(0.97);
+}
+[data-theme="dark"] .db-pivot-table tbody tr:hover td:first-child,
+[data-theme="dark"] .db-pivot-table tbody tr:hover td:nth-child(2) {
+    filter: brightness(1.12);
 }
 /* Colonne metriche: larghezza fissa uguale per tutte, calcolata via JS in --pivot-col-w, con limite 80–140px */
 .db-pivot-table th:nth-child(n+3),

@@ -1,6 +1,6 @@
 {
   "version": "v1.27",
   "date": "2026-08-25",
-  "commit": "e8b3d38",
-  "description": "Database Tabella: colonne nomi e mesi stesso colore delle metriche"
+  "commit": "5602140",
+  "description": "Database Tabella: celle Nomi/Mesi opache stesso colore delle intestazioni"
 }
