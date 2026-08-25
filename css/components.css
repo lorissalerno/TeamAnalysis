@@ -1159,12 +1159,6 @@ input:checked + .slider:before {
     vertical-align: bottom;
     box-shadow: 1px 1px 0 var(--border);
 }
-/* Header Colonna nomi/mesi leggermente diverso dalle metriche (stesso tono ma con lieve tinta) */
-.db-pivot-table th:first-child,
-.db-pivot-table th:nth-child(2) {
-    background: color-mix(in srgb, var(--bg-base) 92%, var(--primary) 8%);
-    background-color: color-mix(in srgb, var(--bg-base) 92%, var(--primary) 8%);
-}
 .db-pivot-table td:nth-child(2),
 .db-pivot-table th:nth-child(2) {
     position: sticky;
@@ -1186,21 +1180,21 @@ input:checked + .slider:before {
 }
 .db-pivot-table th:nth-child(2) {
     z-index: 5;
-    background: color-mix(in srgb, var(--bg-base) 92%, var(--primary) 8%);
-    background-color: color-mix(in srgb, var(--bg-base) 92%, var(--primary) 8%);
+    background: var(--bg-base);
+    background-color: var(--bg-base);
     box-shadow: 1px 1px 0 var(--border);
 }
-/* Colonne sticky (Nomi/Mesi) con tinta leggerissima rispetto alle metriche */
+/* Colonne sticky (Nomi/Mesi) stesso colore delle metriche */
 .db-pivot-table td:first-child,
 .db-pivot-table td:nth-child(2) {
-    background: color-mix(in srgb, var(--bg-surface) 96%, var(--primary) 4%);
-    background-color: color-mix(in srgb, var(--bg-surface) 96%, var(--primary) 4%);
+    background: var(--bg-surface);
+    background-color: var(--bg-surface);
 }
-/* Fix trasparenza su righe alternate/hover per colonne sticky: mantengono sfondo opaco con tinta */
+/* Fix trasparenza su righe alternate/hover per colonne sticky: stesso colore delle metriche */
 .db-pivot-table tbody tr:nth-child(even) td:first-child,
 .db-pivot-table tbody tr:nth-child(even) td:nth-child(2) {
-    background: color-mix(in srgb, var(--bg-surface) 94%, var(--bg-base) 6%);
-    background-color: color-mix(in srgb, var(--bg-surface) 94%, var(--bg-base) 6%);
+    background: rgba(127,127,127,0.04);
+    background-color: rgba(127,127,127,0.04);
 }
 .db-pivot-table tbody tr:hover td:first-child,
 .db-pivot-table tbody tr:hover td:nth-child(2) {

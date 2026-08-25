@@ -1,6 +1,6 @@
 {
   "version": "v1.27",
   "date": "2026-08-25",
-  "commit": "74135d4",
-  "description": "Database Tabella: colonna nomi/mesi con tinta leggera come metriche e valori zero sbiaditi"
+  "commit": "e8b3d38",
+  "description": "Database Tabella: colonne nomi e mesi stesso colore delle metriche"
 }

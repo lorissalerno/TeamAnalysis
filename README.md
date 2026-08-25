@@ -36,6 +36,7 @@ Cronologia raggruppata per giorno e versione — stesso sistema del riquadro **N
 - Barra superiore per avviso aggiornamento disponibile rilevato automaticamente
 - Vista Database Tabella: pulsante schermo intero per la pivot
 - Database Tabella: colonna nomi/mesi con tinta leggera come metriche e valori zero sbiaditi
+- Database Tabella: colonne nomi e mesi stesso colore delle metriche
 
 **BugFix**
 - Fix tasto Scarica aggiornamento: ora scarica ZIP su file:// e forza reload con bypass cache su http(s)
