@@ -295,7 +295,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     // 5. Settings / Backup
     setupSettings();
     setupAnonymizer();
-    if (typeof setupBackupReminder === 'function') setupBackupReminder();
+    // Backup reminder disattivato su richiesta (non blocca più la chiusura pagina)
+    // if (typeof setupBackupReminder === 'function') setupBackupReminder();
     
     // Restore active section on page reload
     const hashSection = window.location.hash.replace('#', '');
@@ -2123,6 +2124,7 @@ function setupSettings() {
 }
 
 function setupBackupReminder() {
+    return; // disattivato
     const modal = document.getElementById('backup-reminder-modal');
     const overlay = document.getElementById('modal-overlay');
     const closeBtn = document.getElementById('close-backup-reminder-modal');
