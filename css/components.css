@@ -2208,3 +2208,30 @@ select option {
     border-top: 6px solid var(--primary);
 }
 
+/* Banner aggiornamento in cima */
+#update-banner {
+    animation: updateBannerSlide 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes updateBannerSlide {
+    from { transform: translateY(-100%); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+}
+body.has-update-banner {
+    padding-top: 38px;
+}
+body.has-update-banner .sidebar-TAASALO3,
+body.has-update-banner .content {
+    height: calc(100vh - 38px);
+}
+@media (max-width: 600px) {
+    #update-banner {
+        height: auto !important;
+        min-height: 38px;
+        padding: 8px 12px !important;
+        flex-wrap: wrap;
+    }
+    #update-banner-text {
+        font-size: 0.8rem;
+    }
+}
+

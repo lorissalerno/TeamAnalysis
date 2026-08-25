@@ -10,8 +10,8 @@
     const LAST_CHECK_KEY = 'version_last_check';
     const DEFAULT_REPO = 'lorissalerno/TeamAnalysis';
     // Fallback incorporato per apertura via file:// (fetch bloccato) — aggiornato da bump-version.js
-    const EMBEDDED_VERSION = {"version":"v1.27","date":"2026-08-25","commit":"e4da33f","description":"Grafici barre/linee: linea obiettivo con colore simile alla metrica"};
-    const EMBEDDED_CHANGELOG = [{"version":"v1.27","date":"2026-08-25","novita":["Backup: esportazione anonima con ID collaboratori e blocco automatico in anonimo all'importazione","Grafici barre/linee: linea obiettivo con colore simile alla metrica","Statistiche: paragone tra Skill per confrontare la stessa metrica su skill diverse (grafici e tabelle)"],"bugfix":[],"commit":"e4da33f"},{"version":"v1.26","date":"2026-08-21","novita":["Database: nuova vista Tabella pivot (collaboratore × mese) con switch Lista/Tabella","Tabella: evidenziazione sforamenti tolleranze e ordinamento A-Z","Grafici a torta: toggle centro % e CHF","Avviso backup prima di chiudere il browser","Impostazioni: controllo aggiornamenti automatico da GitHub","Obiettivi Vendita: modifica skill in tabella","Changelog e README auto-aggiornati e divisi in Novità/BugFix"],"bugfix":["Fix filtri e visualizzazione torte (skill vendite, origine Stati, conversione barra↔torta)","Fix origine dati Vendita: tabella Obiettivi e anteprima","Fix popup backup e altezza riquadri"],"commit":"4947ce1"},{"version":"v1.15","date":"2026-08-20","novita":["Nuova categoria Stati per import, obiettivi e statistiche","Storico modifiche con data e conservazione 30 giorni","Obiettivi Stati: calcolo efficienza con target e tolleranza","Obiettivi: metrica di influenza attivabile quando serve"],"bugfix":["Tab Obiettivi rimane selezionato dopo il reload","Titoli obiettivi più puliti senza prefissi inutili"]},{"version":"v1.14","date":"2026-08-18","novita":["Gestione Skill completa: crea, rinomina ed elimina con controllo dati","Finestre di conferma più chiare al posto dei popup del browser"],"bugfix":["Avviso se elimini uno Skill usato da un solo collaboratore"]},{"version":"v1.13","date":"2026-08-17","novita":["Dashboard: obiettivi Sales di team per ogni Skill"],"bugfix":[]}];
+    const EMBEDDED_VERSION = {"version":"v1.27","date":"2026-08-25","commit":"3530d63","description":"Barra superiore per avviso aggiornamento disponibile rilevato automaticamente"};
+    const EMBEDDED_CHANGELOG = [{"version":"v1.27","date":"2026-08-25","novita":["Backup: esportazione anonima con ID collaboratori e blocco automatico in anonimo all'importazione","Grafici barre/linee: linea obiettivo con colore simile alla metrica","Statistiche: paragone tra Skill per confrontare la stessa metrica su skill diverse (grafici e tabelle)","Barra superiore per avviso aggiornamento disponibile rilevato automaticamente"],"bugfix":[],"commit":"3530d63"},{"version":"v1.26","date":"2026-08-21","novita":["Database: nuova vista Tabella pivot (collaboratore × mese) con switch Lista/Tabella","Tabella: evidenziazione sforamenti tolleranze e ordinamento A-Z","Grafici a torta: toggle centro % e CHF","Avviso backup prima di chiudere il browser","Impostazioni: controllo aggiornamenti automatico da GitHub","Obiettivi Vendita: modifica skill in tabella","Changelog e README auto-aggiornati e divisi in Novità/BugFix"],"bugfix":["Fix filtri e visualizzazione torte (skill vendite, origine Stati, conversione barra↔torta)","Fix origine dati Vendita: tabella Obiettivi e anteprima","Fix popup backup e altezza riquadri"],"commit":"4947ce1"},{"version":"v1.15","date":"2026-08-20","novita":["Nuova categoria Stati per import, obiettivi e statistiche","Storico modifiche con data e conservazione 30 giorni","Obiettivi Stati: calcolo efficienza con target e tolleranza","Obiettivi: metrica di influenza attivabile quando serve"],"bugfix":["Tab Obiettivi rimane selezionato dopo il reload","Titoli obiettivi più puliti senza prefissi inutili"]},{"version":"v1.14","date":"2026-08-18","novita":["Gestione Skill completa: crea, rinomina ed elimina con controllo dati","Finestre di conferma più chiare al posto dei popup del browser"],"bugfix":["Avviso se elimini uno Skill usato da un solo collaboratore"]},{"version":"v1.13","date":"2026-08-17","novita":["Dashboard: obiettivi Sales di team per ogni Skill"],"bugfix":[]}];
 
     let localVersion = null;
     let changelogData = null;
@@ -386,6 +386,72 @@
         }
     }
 
+    // --- Banner aggiornamento in cima ---
+    const BANNER_DISMISS_KEY = 'update_banner_dismissed_version';
+    function getBannerEl() { return document.getElementById('update-banner'); }
+    function showUpdateBanner(result) {
+        const banner = getBannerEl();
+        if (!banner) return;
+        const dismissed = (function(){ try { return localStorage.getItem(BANNER_DISMISS_KEY) || ''; } catch(e){ return ''; } })();
+        const remoteVer = result.remoteVersion || result.lastCommit?.sha || 'update';
+        if (dismissed && dismissed === remoteVer) return;
+        const verEl = document.getElementById('update-banner-version');
+        const textEl = document.getElementById('update-banner-text');
+        if (verEl) {
+            const ver = result.remoteVersion ? result.remoteVersion : (result.lastCommit ? result.lastCommit.sha.substring(0,7) : '');
+            if (ver) { verEl.textContent = ver; verEl.style.display = 'inline-block'; }
+            else { verEl.style.display = 'none'; }
+        }
+        if (textEl) {
+            if (result.remoteVersion) textEl.textContent = 'È disponibile un nuovo aggiornamento: ' + result.remoteVersion;
+            else if (result.lastCommit) textEl.textContent = 'Aggiornamento disponibile su GitHub';
+            else textEl.textContent = 'È disponibile un nuovo aggiornamento';
+        }
+        banner.style.display = 'flex';
+        document.body.classList.add('has-update-banner');
+        // sincronizza anche il bottone in Impostazioni se presente
+        const checkBtn = document.getElementById('check-updates-btn');
+        if (checkBtn && result.status === 'update-available') {
+            checkBtn.dataset.mode = 'download';
+            checkBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Scarica aggiornamento' + (result.remoteVersion ? ' (' + escapeHtml(result.remoteVersion) + ')' : '');
+        }
+    }
+    function hideUpdateBanner(persist) {
+        const banner = getBannerEl();
+        if (!banner) return;
+        banner.style.display = 'none';
+        document.body.classList.remove('has-update-banner');
+        if (persist) {
+            // salva versione dismissata per non ri-mostrare fino a nuovo update
+            (async function(){
+                try {
+                    const res = await checkForUpdates();
+                    const ver = res.remoteVersion || res.lastCommit?.sha || 'update';
+                    try { localStorage.setItem(BANNER_DISMISS_KEY, ver); } catch(e){}
+                } catch(e) {
+                    try { localStorage.setItem(BANNER_DISMISS_KEY, 'dismissed'); } catch(e2){}
+                }
+            })();
+        }
+    }
+    function setupUpdateBanner() {
+        const banner = getBannerEl();
+        if (!banner || banner.dataset.bound) return;
+        banner.dataset.bound = '1';
+        const dismissBtn = document.getElementById('update-banner-dismiss');
+        const actionBtn = document.getElementById('update-banner-action');
+        if (dismissBtn) dismissBtn.addEventListener('click', function(){ hideUpdateBanner(true); });
+        if (actionBtn) actionBtn.addEventListener('click', function(){ location.reload(); });
+    }
+    async function autoCheckAndShowBanner() {
+        try {
+            const result = await checkForUpdates();
+            if (result && result.status === 'update-available') {
+                showUpdateBanner(result);
+            }
+        } catch(e) {}
+    }
+
     window.VersionManager = {
         getLocalVersion: getLocalVersion,
         getChangelog: getChangelog,
@@ -399,9 +465,14 @@
     document.addEventListener('DOMContentLoaded', () => {
         // Setup iniziale se la sezione settings è già nel DOM
         setupVersionSection();
+        setupUpdateBanner();
     });
     window.addEventListener('app-initialized', () => {
         renderVersionSection();
         setupVersionSection();
+        setupUpdateBanner();
+        // Controllo automatico all'avvio (dopo 2s per non bloccare) e poi ogni 30 minuti
+        setTimeout(autoCheckAndShowBanner, 2000);
+        setInterval(autoCheckAndShowBanner, 30 * 60 * 1000);
     });
 })();

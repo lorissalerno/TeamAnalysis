@@ -5,10 +5,11 @@
     "novita": [
       "Backup: esportazione anonima con ID collaboratori e blocco automatico in anonimo all'importazione",
       "Grafici barre/linee: linea obiettivo con colore simile alla metrica",
-      "Statistiche: paragone tra Skill per confrontare la stessa metrica su skill diverse (grafici e tabelle)"
+      "Statistiche: paragone tra Skill per confrontare la stessa metrica su skill diverse (grafici e tabelle)",
+      "Barra superiore per avviso aggiornamento disponibile rilevato automaticamente"
     ],
     "bugfix": [],
-    "commit": "e4da33f"
+    "commit": "3530d63"
   },
   {
     "version": "v1.26",

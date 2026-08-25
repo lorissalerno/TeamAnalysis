@@ -33,6 +33,7 @@ Cronologia raggruppata per giorno e versione — stesso sistema del riquadro **N
 - Backup: esportazione anonima con ID collaboratori e blocco automatico in anonimo all'importazione
 - Grafici barre/linee: linea obiettivo con colore simile alla metrica
 - Statistiche: paragone tra Skill per confrontare la stessa metrica su skill diverse (grafici e tabelle)
+- Barra superiore per avviso aggiornamento disponibile rilevato automaticamente
 
 ### v1.26 — 21/08/2026
 
