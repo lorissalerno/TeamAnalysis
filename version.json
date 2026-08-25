@@ -1,6 +1,6 @@
 {
   "version": "v1.27",
   "date": "2026-08-25",
-  "commit": "d7a72d4",
-  "description": "Vista Database Tabella: pulsante schermo intero per la pivot"
+  "commit": "cdd915d",
+  "description": "Tabella Database: colonne Nomi e Mesi con tinte differenziate"
 }

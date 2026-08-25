@@ -35,6 +35,7 @@ Cronologia raggruppata per giorno e versione — stesso sistema del riquadro **N
 - Statistiche: paragone tra Skill per confrontare la stessa metrica su skill diverse (grafici e tabelle)
 - Barra superiore per avviso aggiornamento disponibile rilevato automaticamente
 - Vista Database Tabella: pulsante schermo intero per la pivot
+- Tabella Database: colonne Nomi e Mesi con tinte differenziate
 
 **BugFix**
 - Fix tasto Scarica aggiornamento: ora scarica ZIP su file:// e forza reload con bypass cache su http(s)
