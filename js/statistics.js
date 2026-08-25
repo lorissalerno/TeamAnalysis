@@ -47,7 +47,7 @@ const donutCenterTextPlugin = {
     }
 };
 
-// Plugin globale per estendere la linea dell'obiettivo viola da estremo a estremo (sinistra a destra)
+// Plugin globale per la linea dell'obiettivo: colore simile alla metrica selezionata
 const fullWidthGoalPlugin = {
     id: 'fullWidthGoalPlugin',
     afterDatasetsDraw(chart) {
@@ -64,14 +64,18 @@ const fullWidthGoalPlugin = {
 
             ctx.save();
 
-            // Linea Obiettivo Viola / Magenta ad alta visibilità
+            // Colore obiettivo derivato dalla metrica (passato da buildStatCard); fallback al magenta storico
+            const goalColor = (goalConfig.color && typeof goalConfig.color === 'string') ? goalConfig.color : '#D946EF';
             const yTarget = y.getPixelForValue(goalConfig.target);
             if (!isNaN(yTarget)) {
                 ctx.beginPath();
                 ctx.setLineDash([]);
-                ctx.strokeStyle = '#D946EF';
+                ctx.strokeStyle = goalColor;
                 ctx.lineWidth = 3;
-                ctx.shadowColor = 'rgba(217, 70, 239, 0.6)';
+                try {
+                    if (typeof hexToRgba === 'function') ctx.shadowColor = hexToRgba(goalColor, 0.55);
+                    else ctx.shadowColor = 'rgba(217, 70, 239, 0.6)';
+                } catch (_e) { ctx.shadowColor = 'rgba(217, 70, 239, 0.6)'; }
                 ctx.shadowBlur = 8;
                 ctx.moveTo(left, yTarget);
                 ctx.lineTo(right, yTarget);
@@ -92,24 +96,118 @@ if (typeof Chart !== 'undefined' && Chart.register) {
     Chart.register(fullWidthGoalPlugin);
 }
 
-// Helper for templates
-async function getTemplates() {
-    let tpls = await appDb.getSetting('stat_templates', null);
+// Helper for templates - separati per scope Team vs Individuale
+const TEMPLATE_SCOPE_TEAM = 'team';
+const TEMPLATE_SCOPE_INDIVIDUAL = 'individual';
+
+function getTemplateListKey(scope) {
+    return scope === TEMPLATE_SCOPE_INDIVIDUAL ? 'stat_templates_individual' : 'stat_templates';
+}
+function getActiveTemplateKey(scope) {
+    return scope === TEMPLATE_SCOPE_INDIVIDUAL ? 'active_stat_template_individual' : 'active_stat_template';
+}
+function getCurrentStatsScope() {
+    const indTab = document.querySelector('.tab-btn[data-target="stat-individual"]');
+    return (indTab && indTab.classList.contains('active')) ? TEMPLATE_SCOPE_INDIVIDUAL : TEMPLATE_SCOPE_TEAM;
+}
+function resolveScopeArg(arg) {
+    if (arg === TEMPLATE_SCOPE_TEAM || arg === TEMPLATE_SCOPE_INDIVIDUAL) return arg;
+    return TEMPLATE_SCOPE_TEAM;
+}
+
+async function getTemplates(scope = TEMPLATE_SCOPE_TEAM) {
+    const s = resolveScopeArg(scope);
+    // Supporto retrocompatibilità: se chiamato senza arg ma con valore string diverso
+    let key = getTemplateListKey(s);
+    let tpls = await appDb.getSetting(key, null);
     if (!tpls || !Array.isArray(tpls) || tpls.length === 0) {
+        // Migrazione: se scope individuale vuoto ma team ha dati, duplica
+        if (s === TEMPLATE_SCOPE_INDIVIDUAL) {
+            const teamTpls = await appDb.getSetting('stat_templates', null);
+            if (teamTpls && Array.isArray(teamTpls) && teamTpls.length > 0) {
+                tpls = JSON.parse(JSON.stringify(teamTpls));
+                await appDb.setSetting(key, tpls);
+                return tpls;
+            }
+        }
         tpls = [{ id: 'default', name: 'Default' }];
-        await appDb.setSetting('stat_templates', tpls);
+        await appDb.setSetting(key, tpls);
     }
     return tpls;
 }
 
-async function getActiveTemplateId() {
-    let activeId = await appDb.getSetting('active_stat_template', null);
-    const tpls = await getTemplates();
+async function getActiveTemplateId(scope = TEMPLATE_SCOPE_TEAM) {
+    const s = resolveScopeArg(scope);
+    let activeId = await appDb.getSetting(getActiveTemplateKey(s), null);
+    const tpls = await getTemplates(s);
     if (!activeId || !tpls.find(t => t.id === activeId)) {
         activeId = tpls[0].id;
-        await appDb.setSetting('active_stat_template', activeId);
+        await appDb.setSetting(getActiveTemplateKey(s), activeId);
     }
     return activeId;
+}
+
+// Migrazione centralizzata: separa team/individuale e aggiunge scope ai custom_stats
+let _scopedMigrationDone = false;
+async function ensureScopedTemplates() {
+    if (_scopedMigrationDone) return;
+    _scopedMigrationDone = true;
+    try {
+        let teamTpls = await appDb.getSetting('stat_templates', null);
+        if (!teamTpls || !Array.isArray(teamTpls) || teamTpls.length === 0) {
+            teamTpls = [{ id: 'default', name: 'Default' }];
+            await appDb.setSetting('stat_templates', teamTpls);
+        }
+        let indTpls = await appDb.getSetting('stat_templates_individual', null);
+        const teamActive = await appDb.getSetting('active_stat_template', null);
+        if (!indTpls || !Array.isArray(indTpls) || indTpls.length === 0) {
+            indTpls = JSON.parse(JSON.stringify(teamTpls));
+            await appDb.setSetting('stat_templates_individual', indTpls);
+            const indActiveToSet = (teamActive && indTpls.find(t => t.id === teamActive)) ? teamActive : indTpls[0].id;
+            await appDb.setSetting('active_stat_template_individual', indActiveToSet);
+            // Duplica statistiche esistenti (scope mancante -> team) verso individuale
+            const allStats = await appDb.getAll('custom_stats');
+            const legacy = allStats.filter(s => !s.scope);
+            if (legacy.length > 0) {
+                // prima assicurati che i legacy abbiano scope team
+                for (const s of legacy) {
+                    s.scope = TEMPLATE_SCOPE_TEAM;
+                    await appDb.putRecord('custom_stats', s);
+                }
+                // poi duplica per individuale
+                const duplicated = legacy.map(s => {
+                    const clone = { ...s };
+                    clone.id = 'stat_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+                    clone.scope = TEMPLATE_SCOPE_INDIVIDUAL;
+                    return clone;
+                });
+                if (duplicated.length > 0) await appDb.addMultiple('custom_stats', duplicated);
+            }
+        } else {
+            // Assicura che i legacy abbiano scope
+            const allStats = await appDb.getAll('custom_stats');
+            let needsPersist = false;
+            for (const s of allStats) {
+                if (!s.scope) { s.scope = TEMPLATE_SCOPE_TEAM; needsPersist = true; }
+            }
+            if (needsPersist) {
+                for (const s of allStats) if (s.scope === TEMPLATE_SCOPE_TEAM && !s._migrated) await appDb.putRecord('custom_stats', s);
+            }
+            if (!teamActive || !teamTpls.find(t => t.id === teamActive)) {
+                await appDb.setSetting('active_stat_template', teamTpls[0].id);
+            }
+            let indActive = await appDb.getSetting('active_stat_template_individual', null);
+            if (!indActive || !indTpls.find(t => t.id === indActive)) {
+                await appDb.setSetting('active_stat_template_individual', indTpls[0].id);
+            }
+        }
+        // normalizza templateId mancanti sulle stat (retrocompat)
+        const allStatsFinal = await appDb.getAll('custom_stats');
+        for (const s of allStatsFinal) {
+            if (!s.templateId) { s.templateId = 'default'; await appDb.putRecord('custom_stats', s); }
+            if (!s.scope) { s.scope = TEMPLATE_SCOPE_TEAM; await appDb.putRecord('custom_stats', s); }
+        }
+    } catch (e) { console.warn('ensureScopedTemplates error', e); }
 }
 
 async function handleCollaboratorTemplateSwitch(employeeName) {
@@ -117,41 +215,44 @@ async function handleCollaboratorTemplateSwitch(employeeName) {
     const assignedTemplateId = window.appState?.collaboratorTemplates?.[employeeName];
     if (!assignedTemplateId) return;
 
-    const tpls = await getTemplates();
+    const tpls = await getTemplates(TEMPLATE_SCOPE_INDIVIDUAL);
     const targetTpl = tpls.find(t => t.id === assignedTemplateId);
     if (!targetTpl) return;
 
-    const currentActive = await getActiveTemplateId();
+    const currentActive = await getActiveTemplateId(TEMPLATE_SCOPE_INDIVIDUAL);
     if (currentActive !== assignedTemplateId) {
-        await appDb.setSetting('active_stat_template', assignedTemplateId);
-        const templateSelect = document.getElementById('stat-template-select');
-        if (templateSelect) {
-            templateSelect.value = assignedTemplateId;
-        }
+        await appDb.setSetting(getActiveTemplateKey(TEMPLATE_SCOPE_INDIVIDUAL), assignedTemplateId);
+        const selInd = document.getElementById('stat-template-select-individual') || document.getElementById('stat-template-select');
+        if (selInd) selInd.value = assignedTemplateId;
     }
 }
 
 window.getTemplates = getTemplates;
 window.getActiveTemplateId = getActiveTemplateId;
 window.handleCollaboratorTemplateSwitch = handleCollaboratorTemplateSwitch;
+window.ensureScopedTemplates = ensureScopedTemplates;
+window.TEMPLATE_SCOPE_TEAM = TEMPLATE_SCOPE_TEAM;
+window.TEMPLATE_SCOPE_INDIVIDUAL = TEMPLATE_SCOPE_INDIVIDUAL;
 
-async function duplicateTemplate(templateId) {
-    const tpls = await getTemplates();
+async function duplicateTemplate(templateId, scope = null) {
+    const s = scope ? resolveScopeArg(scope) : getCurrentStatsScope();
+    const tpls = await getTemplates(s);
     const source = tpls.find(t => t.id === templateId);
     if (!source) return;
 
     const newId = 'tpl_' + Date.now();
     const newName = source.name + ' (Copia)';
     tpls.push({ id: newId, name: newName });
-    await appDb.setSetting('stat_templates', tpls);
+    await appDb.setSetting(getTemplateListKey(s), tpls);
 
-    // Copy all custom_stats of source template
+    // Copy all custom_stats of source template + scope
     const allStats = await appDb.getAll('custom_stats');
-    const sourceStats = allStats.filter(s => s.templateId === templateId || (!s.templateId && templateId === 'default'));
-    const newStats = sourceStats.map((s, index) => {
-        const cloned = { ...s };
+    const sourceStats = allStats.filter(st => (st.scope || TEMPLATE_SCOPE_TEAM) === s && (st.templateId === templateId || (!st.templateId && templateId === 'default')));
+    const newStats = sourceStats.map((st, index) => {
+        const cloned = { ...st };
         cloned.id = 'stat_' + Date.now() + '_' + index + '_' + Math.random().toString(36).substring(2, 6);
         cloned.templateId = newId;
+        cloned.scope = s;
         return cloned;
     });
 
@@ -159,32 +260,34 @@ async function duplicateTemplate(templateId) {
         await appDb.addMultiple('custom_stats', newStats);
     }
 
-    await appDb.setSetting('active_stat_template', newId);
+    await appDb.setSetting(getActiveTemplateKey(s), newId);
     await initTemplateControls();
     await renderStatistics();
     const modal = document.getElementById('templates-modal');
     if (modal && modal.classList.contains('open')) {
-        await renderTemplatesModalList();
+        await renderTemplatesModalList(s);
     }
 }
 
-async function renameTemplate(templateId, newName) {
+async function renameTemplate(templateId, newName, scope = null) {
     if (!newName || !newName.trim()) return;
+    const s = scope ? resolveScopeArg(scope) : getCurrentStatsScope();
     const cleanName = newName.trim();
-    const tpls = await getTemplates();
+    const tpls = await getTemplates(s);
     const target = tpls.find(t => t.id === templateId);
     if (!target) return;
     target.name = cleanName;
-    await appDb.setSetting('stat_templates', tpls);
+    await appDb.setSetting(getTemplateListKey(s), tpls);
     await initTemplateControls();
     const modal = document.getElementById('templates-modal');
     if (modal && modal.classList.contains('open')) {
-        await renderTemplatesModalList();
+        await renderTemplatesModalList(s);
     }
 }
 
-async function deleteTemplate(templateId) {
-    const tpls = await getTemplates();
+async function deleteTemplate(templateId, scope = null) {
+    const s = scope ? resolveScopeArg(scope) : getCurrentStatsScope();
+    const tpls = await getTemplates(s);
     if (tpls.length <= 1) {
         await appDialog.alert("Impossibile eliminare l'unico template rimasto.");
         return;
@@ -195,55 +298,70 @@ async function deleteTemplate(templateId) {
     if (!await appDialog.confirm(`Eliminare il template "${target.name}" e tutte le sue statistiche?`)) return;
 
     const allStats = await appDb.getAll('custom_stats');
-    for (const s of allStats) {
-        if (s.templateId === templateId || (!s.templateId && templateId === 'default')) {
-            await appDb.deleteRecord('custom_stats', s.id);
+    for (const st of allStats) {
+        if ((st.scope || TEMPLATE_SCOPE_TEAM) === s && (st.templateId === templateId || (!st.templateId && templateId === 'default'))) {
+            await appDb.deleteRecord('custom_stats', st.id);
         }
     }
-    if (appDb.addImportLog) appDb.addImportLog(`[${new Date().toLocaleTimeString()}] Eliminato template "${target.name}" e tutte le sue statistiche.`, false, 'Statistica');
+    if (appDb.addImportLog) appDb.addImportLog(`[${new Date().toLocaleTimeString()}] Eliminato template "${target.name}" (${s}) e tutte le sue statistiche.`, false, 'Statistica');
 
     const remaining = tpls.filter(t => t.id !== templateId);
-    await appDb.setSetting('stat_templates', remaining);
+    await appDb.setSetting(getTemplateListKey(s), remaining);
 
-    const activeId = await getActiveTemplateId();
+    const activeId = await getActiveTemplateId(s);
     if (activeId === templateId) {
-        await appDb.setSetting('active_stat_template', remaining[0].id);
+        await appDb.setSetting(getActiveTemplateKey(s), remaining[0].id);
     }
 
     await initTemplateControls();
     await renderStatistics();
     const modal = document.getElementById('templates-modal');
     if (modal && modal.classList.contains('open')) {
-        await renderTemplatesModalList();
+        await renderTemplatesModalList(s);
     }
 }
 
-async function createNewTemplate(name) {
+async function createNewTemplate(name, scope = null) {
+    const s = scope ? resolveScopeArg(scope) : getCurrentStatsScope();
     let cleanName = name ? name.trim() : '';
     if (!cleanName) {
         const inputName = await appDialog.prompt('Nome del nuovo template:');
         if (!inputName || !inputName.trim()) return;
         cleanName = inputName.trim();
     }
-    const currentTpls = await getTemplates();
+    const currentTpls = await getTemplates(s);
     const newId = 'tpl_' + Date.now();
     currentTpls.push({ id: newId, name: cleanName });
-    await appDb.setSetting('stat_templates', currentTpls);
-    await appDb.setSetting('active_stat_template', newId);
+    await appDb.setSetting(getTemplateListKey(s), currentTpls);
+    await appDb.setSetting(getActiveTemplateKey(s), newId);
     await initTemplateControls();
     await renderStatistics();
     const modal = document.getElementById('templates-modal');
     if (modal && modal.classList.contains('open')) {
-        await renderTemplatesModalList();
+        await renderTemplatesModalList(s);
     }
 }
 
-async function renderTemplatesModalList() {
+async function renderTemplatesModalList(scope = null) {
+    const effScope = scope ? resolveScopeArg(scope) : (window._templatesModalScope || getCurrentStatsScope());
+    window._templatesModalScope = effScope;
     const container = document.getElementById('templates-list-container');
     if (!container) return;
 
-    const tpls = await getTemplates();
-    const activeId = await getActiveTemplateId();
+    // Sync tab UI
+    document.querySelectorAll('.tpl-scope-tab').forEach(b => {
+        const isActive = b.dataset.scope === effScope;
+        b.classList.toggle('active', isActive);
+        b.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    });
+    const tpls = await getTemplates(effScope);
+    const addBtn = document.getElementById('modal-add-template-btn');
+    if (addBtn) {
+        addBtn.innerHTML = effScope === TEMPLATE_SCOPE_TEAM
+            ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> Nuovo Template Team'
+            : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> Nuovo Template Singolo';
+    }
+    const activeId = await getActiveTemplateId(effScope);
 
     container.innerHTML = '';
     tpls.forEach(t => {
@@ -311,7 +429,7 @@ async function renderTemplatesModalList() {
         const saveName = async () => {
             const val = input.value.trim();
             if (val) {
-                await renameTemplate(id, val);
+                await renameTemplate(id, val, effScope);
             }
         };
         input.addEventListener('blur', saveName);
@@ -325,54 +443,60 @@ async function renderTemplatesModalList() {
     container.querySelectorAll('.activate-tpl-btn').forEach(btn => {
         btn.addEventListener('click', async () => {
             const id = btn.dataset.id;
-            await appDb.setSetting('active_stat_template', id);
-            // Sincronizza per-collaboratore se siamo in vista individuale (stesso motivo del select globale)
-            const isIndView = document.querySelector('.tab-btn[data-target="stat-individual"]')?.classList.contains('active');
-            const selEmp = document.getElementById('individual-select')?.value;
-            if (isIndView && selEmp && window.appState?.collaboratorTemplates?.[selEmp]) {
-                window.appState.collaboratorTemplates[selEmp] = id;
-                try {
-                    const year = window.appState.activeYear;
-                    const allMappings = await appDb.getAll('anonymous_map', 'year', year);
-                    const mapRecord = allMappings.find(m => m.realName === selEmp);
-                    if (mapRecord) {
-                        mapRecord.templateId = id;
-                        await appDb.updateRecord('anonymous_map', mapRecord);
-                    }
-                } catch (e) {}
+            await appDb.setSetting(getActiveTemplateKey(effScope), id);
+            // Se siamo nel modal individuale e c'è un collaboratore selezionato con template dedicato, sincronizza
+            if (effScope === TEMPLATE_SCOPE_INDIVIDUAL) {
+                const selEmp = document.getElementById('individual-select')?.value;
+                if (selEmp && window.appState?.collaboratorTemplates?.[selEmp]) {
+                    window.appState.collaboratorTemplates[selEmp] = id;
+                    try {
+                        const year = window.appState.activeYear;
+                        const allMappings = await appDb.getAll('anonymous_map', 'year', year);
+                        const mapRecord = allMappings.find(m => m.realName === selEmp);
+                        if (mapRecord) {
+                            mapRecord.templateId = id;
+                            await appDb.updateRecord('anonymous_map', mapRecord);
+                        }
+                    } catch (e) {}
+                }
             }
             await initTemplateControls();
             await renderStatistics();
-            await renderTemplatesModalList();
+            await renderTemplatesModalList(effScope);
         });
     });
 
     container.querySelectorAll('.duplicate-tpl-btn').forEach(btn => {
         btn.addEventListener('click', async () => {
             const id = btn.dataset.id;
-            await duplicateTemplate(id);
+            await duplicateTemplate(id, effScope);
         });
     });
 
     container.querySelectorAll('.delete-tpl-btn').forEach(btn => {
         btn.addEventListener('click', async () => {
             const id = btn.dataset.id;
-            await deleteTemplate(id);
+            await deleteTemplate(id, effScope);
         });
     });
 }
 
 function setupTemplatesModal() {
     const manageBtn = document.getElementById('manage-templates-btn');
+    const manageBtnTeam = document.getElementById('manage-templates-btn-team');
+    const manageBtnInd = document.getElementById('manage-templates-btn-individual');
     const modal = document.getElementById('templates-modal');
     const closeBtn = document.getElementById('close-templates-modal');
     const saveBtn = document.getElementById('save-templates-modal-btn');
     const addBtn = document.getElementById('modal-add-template-btn');
     const overlay = document.getElementById('modal-overlay');
+    const scopeTabs = document.querySelectorAll('.tpl-scope-tab');
 
-    const openModal = async () => {
+    const openModal = async (scope = null) => {
         if (!modal) return;
-        await renderTemplatesModalList();
+        const effScope = scope ? resolveScopeArg(scope) : getCurrentStatsScope();
+        window._templatesModalScope = effScope;
+        await renderTemplatesModalList(effScope);
         modal.classList.add('open');
         if (overlay) overlay.classList.add('open');
     };
@@ -383,82 +507,103 @@ function setupTemplatesModal() {
         if (overlay) overlay.classList.remove('open');
     };
 
-    if (manageBtn) {
-        manageBtn.onclick = openModal;
-    }
-    if (closeBtn) {
-        closeBtn.onclick = closeModal;
-    }
-    if (saveBtn) {
-        saveBtn.onclick = closeModal;
-    }
-    if (addBtn) {
-        addBtn.onclick = async () => {
-            await createNewTemplate();
-        };
+    if (manageBtn) manageBtn.onclick = () => openModal();
+    if (manageBtnTeam) manageBtnTeam.onclick = () => openModal(TEMPLATE_SCOPE_TEAM);
+    if (manageBtnInd) manageBtnInd.onclick = () => openModal(TEMPLATE_SCOPE_INDIVIDUAL);
+    if (closeBtn) closeBtn.onclick = closeModal;
+    if (saveBtn) saveBtn.onclick = closeModal;
+    if (addBtn) addBtn.onclick = async () => { await createNewTemplate(null, window._templatesModalScope || getCurrentStatsScope()); };
+    if (scopeTabs) {
+        scopeTabs.forEach(tab => {
+            tab.addEventListener('click', async () => {
+                const sc = tab.dataset.scope;
+                window._templatesModalScope = resolveScopeArg(sc);
+                await renderTemplatesModalList(window._templatesModalScope);
+            });
+        });
     }
 }
 
 async function initTemplateControls() {
-    const select = document.getElementById('stat-template-select');
+    await ensureScopedTemplates();
+    const selectTeam = document.getElementById('stat-template-select-team') || document.getElementById('stat-template-select');
+    const selectInd = document.getElementById('stat-template-select-individual');
+    const selectLegacy = document.getElementById('stat-template-select');
     const newBtn = document.getElementById('new-template-btn');
     const duplicateBtn = document.getElementById('duplicate-template-btn');
     const deleteBtn = document.getElementById('delete-template-btn');
-    if (!select) return;
 
-    const tpls = await getTemplates();
-    const activeId = await getActiveTemplateId();
+    // Se il DOM usa ancora il singolo select legacy, trattalo come team
+    const teamSelectEl = selectTeam;
+    const indSelectEl = selectInd;
 
-    select.innerHTML = '';
-    tpls.forEach(t => {
-        const opt = document.createElement('option');
-        opt.value = t.id;
-        opt.textContent = t.name;
-        if (t.id === activeId) opt.selected = true;
-        select.appendChild(opt);
-    });
+    if (teamSelectEl) {
+        const tplsTeam = await getTemplates(TEMPLATE_SCOPE_TEAM);
+        const activeTeam = await getActiveTemplateId(TEMPLATE_SCOPE_TEAM);
+        teamSelectEl.innerHTML = '';
+        tplsTeam.forEach(t => {
+            const opt = document.createElement('option');
+            opt.value = t.id;
+            opt.textContent = t.name;
+            if (t.id === activeTeam) opt.selected = true;
+            teamSelectEl.appendChild(opt);
+        });
+        teamSelectEl.onchange = async () => {
+            const newId = teamSelectEl.value;
+            await appDb.setSetting(getActiveTemplateKey(TEMPLATE_SCOPE_TEAM), newId);
+            await renderStatistics();
+        };
+    }
 
-    select.onchange = async () => {
-        const newId = select.value;
-        await appDb.setSetting('active_stat_template', newId);
-        // Se siamo in vista individuale con collaboratore selezionato che ha già un template dedicato,
-        // sincronizza anche il mapping per-collaboratore altrimenti verrebbe subito sovrascritto da handleCollaboratorTemplateSwitch
-        const isIndView = document.querySelector('.tab-btn[data-target="stat-individual"]')?.classList.contains('active');
-        const selEmp = document.getElementById('individual-select')?.value;
-        if (isIndView && selEmp && window.appState?.collaboratorTemplates?.[selEmp]) {
-            window.appState.collaboratorTemplates[selEmp] = newId;
-            try {
-                const year = window.appState.activeYear;
-                const allMappings = await appDb.getAll('anonymous_map', 'year', year);
-                const mapRecord = allMappings.find(m => m.realName === selEmp);
-                if (mapRecord) {
-                    mapRecord.templateId = newId;
-                    await appDb.updateRecord('anonymous_map', mapRecord);
-                }
-            } catch (e) {}
+    if (indSelectEl) {
+        const tplsInd = await getTemplates(TEMPLATE_SCOPE_INDIVIDUAL);
+        const activeInd = await getActiveTemplateId(TEMPLATE_SCOPE_INDIVIDUAL);
+        indSelectEl.innerHTML = '';
+        tplsInd.forEach(t => {
+            const opt = document.createElement('option');
+            opt.value = t.id;
+            opt.textContent = t.name;
+            if (t.id === activeInd) opt.selected = true;
+            indSelectEl.appendChild(opt);
+        });
+        indSelectEl.onchange = async () => {
+            const newId = indSelectEl.value;
+            await appDb.setSetting(getActiveTemplateKey(TEMPLATE_SCOPE_INDIVIDUAL), newId);
+            const selEmp = document.getElementById('individual-select')?.value;
+            if (selEmp && window.appState?.collaboratorTemplates?.[selEmp]) {
+                window.appState.collaboratorTemplates[selEmp] = newId;
+                try {
+                    const year = window.appState.activeYear;
+                    const allMappings = await appDb.getAll('anonymous_map', 'year', year);
+                    const mapRecord = allMappings.find(m => m.realName === selEmp);
+                    if (mapRecord) { mapRecord.templateId = newId; await appDb.updateRecord('anonymous_map', mapRecord); }
+                } catch (e) {}
+            }
+            await renderStatistics();
+        };
+    }
+
+    // Compatibilità: se esiste solo il legacy select (nessun team/ind separato) mantieni comportamento team
+    if (selectLegacy && !selectTeam && !selectInd) {
+        // già gestito come team sopra
+    }
+
+    // Toggle visibilità in base alla vista attiva (chiamato anche da renderStatistics)
+    const syncTemplateSelectVisibility = () => {
+        const isInd = document.querySelector('.tab-btn[data-target="stat-individual"]')?.classList.contains('active');
+        const teamWrap = document.getElementById('team-template-group');
+        const indWrap = document.getElementById('individual-template-group');
+        if (teamWrap && indWrap) {
+            teamWrap.style.display = isInd ? 'none' : 'flex';
+            indWrap.style.display = isInd ? 'flex' : 'none';
         }
-        await renderStatistics();
     };
+    syncTemplateSelectVisibility();
+    window._syncTemplateSelectVisibility = syncTemplateSelectVisibility;
 
-    if (newBtn) {
-        newBtn.onclick = async () => {
-            await createNewTemplate();
-        };
-    }
-
-    if (duplicateBtn) {
-        duplicateBtn.onclick = async () => {
-            const currentId = await getActiveTemplateId();
-            await duplicateTemplate(currentId);
-        };
-    }
-
-    if (deleteBtn) {
-        deleteBtn.onclick = async () => {
-            const currentId = await getActiveTemplateId();
-            await deleteTemplate(currentId);
-        };
-    }
+    if (newBtn) newBtn.onclick = async () => { await createNewTemplate(null, getCurrentStatsScope()); };
+    if (duplicateBtn) duplicateBtn.onclick = async () => { const cur = await getActiveTemplateId(getCurrentStatsScope()); await duplicateTemplate(cur, getCurrentStatsScope()); };
+    if (deleteBtn) deleteBtn.onclick = async () => { const cur = await getActiveTemplateId(getCurrentStatsScope()); await deleteTemplate(cur, getCurrentStatsScope()); };
 
     setupTemplatesModal();
 }
@@ -580,6 +725,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 w.classList.remove('open');
                 const trigger = w.querySelector('.collab-select-trigger');
                 if (trigger) trigger.setAttribute('aria-expanded', 'false');
+                const menu = w.querySelector('.collab-dropdown-menu');
+                if (menu) menu.style.display = 'none';
             });
         }
     });
@@ -642,6 +789,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (ic) ic.style.display = 'none';
             if (cc) cc.style.display = 'flex';
         }
+        if (window._syncTemplateSelectVisibility) window._syncTemplateSelectVisibility();
 
         // Populate individual select
         const select = document.getElementById('individual-select');
@@ -1175,7 +1323,12 @@ async function openStatModal(editingStat = null) {
 
         const selectedMetricsList = getSelectedMetrics();
         const selectedColorsList = getSelectedColors();
-        const skill = document.getElementById('stat-skill').value;
+        const rawSkill = document.getElementById('stat-skill').value;
+        const _isComparePreview = !!(document.getElementById('stat-skill-compare-toggle')?.checked);
+        const _compareSkillsPreview = _isComparePreview
+            ? Array.from(document.querySelectorAll('#stat-skill-compare-menu input:checked')).map(i => i.value).filter(Boolean)
+            : [];
+        const skill = _isComparePreview ? 'ALL' : rawSkill;
         const type = document.getElementById('stat-type').value;
         const isGoalsTable = type === 'goals_table';
         const goalsTableId = isGoalsTable ? (document.getElementById('stat-goals-table-id')?.value || '') : '';
@@ -1198,6 +1351,10 @@ async function openStatModal(editingStat = null) {
             }
         } else if (selectedMetricsList.length === 0) {
             container.innerHTML = '<span style="color:var(--text-muted); font-size:0.85rem;">Seleziona almeno un dato/metrica per vedere l\'anteprima</span>';
+            return;
+        }
+        if (_isComparePreview && _compareSkillsPreview.length === 0) {
+            container.innerHTML = '<span style="color:var(--text-muted); font-size:0.85rem;">Seleziona almeno una skill per il paragone</span>';
             return;
         }
 
@@ -1230,6 +1387,8 @@ async function openStatModal(editingStat = null) {
             metrics: selectedMetricsList,
             colors: selectedColorsList,
             skill: skill,
+            skillCompare: _isComparePreview,
+            compareSkills: _compareSkillsPreview,
             type: type,
             goalsTableId: goalsTableId,
             pieMode: (currentStatSource !== 'sales' ? 'collaboratori' : (document.getElementById('stat-pie-mode')?.value || 'collaboratori')),
@@ -1302,6 +1461,114 @@ async function openStatModal(editingStat = null) {
         opt.textContent = s;
         skillSelect.appendChild(opt);
     });
+
+    // --- Paragone tra Skill: stato e UI ---
+    const skillCompareToggle = document.getElementById('stat-skill-compare-toggle');
+    const skillCompareGroup = document.getElementById('stat-skill-compare-group');
+    const skillCompareDropdown = document.getElementById('stat-skill-compare-dropdown');
+    const skillCompareTrigger = document.getElementById('stat-skill-compare-trigger');
+    const skillCompareLabel = document.getElementById('stat-skill-compare-label');
+    const skillCompareMenu = document.getElementById('stat-skill-compare-menu');
+    const skillsListForCompare = Array.from(skills).sort();
+    let selectedCompareSkills = new Set();
+    if (editingStat && editingStat.skillCompare && Array.isArray(editingStat.compareSkills)) {
+        editingStat.compareSkills.forEach(s => { if (s) selectedCompareSkills.add(String(s)); });
+    }
+
+    function updateSkillCompareLabel() {
+        if (!skillCompareLabel) return;
+        if (selectedCompareSkills.size === 0) {
+            skillCompareLabel.textContent = 'Seleziona skill...';
+        } else if (selectedCompareSkills.size <= 2) {
+            skillCompareLabel.textContent = Array.from(selectedCompareSkills).join(', ');
+        } else {
+            skillCompareLabel.textContent = selectedCompareSkills.size + ' skill selezionate';
+        }
+    }
+
+    function renderSkillCompareMenu() {
+        if (!skillCompareMenu) return;
+        skillCompareMenu.innerHTML = '';
+        if (skillsListForCompare.length === 0) {
+            skillCompareMenu.innerHTML = '<div style="padding:8px; color:var(--text-muted); font-size:0.82rem;">Nessuna skill configurata</div>';
+            return;
+        }
+        skillsListForCompare.forEach(s => {
+            const row = document.createElement('label');
+            row.style.cssText = 'display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:6px; cursor:pointer; font-size:0.85rem; color:var(--text-main);';
+            row.onmouseenter = () => row.style.background = 'var(--bg-base)';
+            row.onmouseleave = () => row.style.background = 'transparent';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.value = s;
+            cb.checked = selectedCompareSkills.has(s);
+            cb.style.cssText = 'width:14px; height:14px; accent-color:var(--primary);';
+            cb.addEventListener('change', (e) => {
+                e.stopPropagation();
+                if (cb.checked) selectedCompareSkills.add(s);
+                else selectedCompareSkills.delete(s);
+                updateSkillCompareLabel();
+                schedulePreview();
+            });
+            const span = document.createElement('span');
+            span.textContent = s;
+            row.appendChild(cb);
+            row.appendChild(span);
+            skillCompareMenu.appendChild(row);
+        });
+    }
+
+    function syncSkillCompareUI() {
+        const isCompare = !!(skillCompareToggle && skillCompareToggle.checked);
+        if (skillCompareGroup) skillCompareGroup.style.display = isCompare ? 'block' : 'none';
+        if (skillSelect) {
+            skillSelect.disabled = isCompare;
+            skillSelect.style.opacity = isCompare ? '0.45' : '1';
+            skillSelect.style.pointerEvents = isCompare ? 'none' : 'auto';
+        }
+        if (!isCompare && skillCompareDropdown) {
+            skillCompareDropdown.classList.remove('open');
+            if (skillCompareMenu) skillCompareMenu.style.display = 'none';
+            if (skillCompareTrigger) skillCompareTrigger.setAttribute('aria-expanded', 'false');
+        }
+    }
+
+    if (skillCompareToggle) {
+        skillCompareToggle.addEventListener('change', () => {
+            syncSkillCompareUI();
+            schedulePreview();
+        });
+    }
+    if (skillCompareTrigger && skillCompareMenu) {
+        skillCompareTrigger.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const isOpen = skillCompareDropdown.classList.contains('open');
+            document.querySelectorAll('.collab-dropdown-wrapper.open').forEach(w => {
+                w.classList.remove('open');
+                const tr = w.querySelector('.collab-select-trigger');
+                if (tr) tr.setAttribute('aria-expanded', 'false');
+                const menu = w.querySelector('.collab-dropdown-menu');
+                if (menu) menu.style.display = 'none';
+            });
+            if (!isOpen) {
+                skillCompareDropdown.classList.add('open');
+                skillCompareTrigger.setAttribute('aria-expanded', 'true');
+                skillCompareMenu.style.display = 'flex';
+            } else {
+                skillCompareDropdown.classList.remove('open');
+                skillCompareTrigger.setAttribute('aria-expanded', 'false');
+                skillCompareMenu.style.display = 'none';
+            }
+        });
+        skillCompareMenu.addEventListener('click', (e) => e.stopPropagation());
+    }
+    renderSkillCompareMenu();
+    updateSkillCompareLabel();
+    // inizializza stato toggle da editingStat
+    if (skillCompareToggle && editingStat && editingStat.skillCompare) {
+        skillCompareToggle.checked = true;
+    }
+    syncSkillCompareUI();
 
     const typeSelect = document.getElementById('stat-type');
     const yMinInput = document.getElementById('stat-y-min');
@@ -1388,6 +1655,17 @@ async function openStatModal(editingStat = null) {
         if (skillGroup) skillGroup.style.display = showSkill ? '' : 'none';
         if (skillSelect) skillSelect.style.display = showSkill ? '' : 'none';
         if (skillLabel && skillLabel.tagName === 'LABEL') skillLabel.style.display = showSkill ? '' : 'none';
+        // Paragone skill: visibile solo quando il filtro skill è visibile e non in modalità torta con origine sales-only
+        const _compareToggleLabel = skillCompareToggle ? skillCompareToggle.parentElement : null;
+        const _isCompareAvailable = showSkill && !isPie;
+        if (_compareToggleLabel) _compareToggleLabel.style.display = _isCompareAvailable ? 'flex' : 'none';
+        if (!_isCompareAvailable && skillCompareToggle && skillCompareToggle.checked) {
+            // disattiva automaticamente se non più disponibile (es. cambio a torta)
+            skillCompareToggle.checked = false;
+            syncSkillCompareUI();
+        }
+        if (skillCompareGroup && !showSkill) skillCompareGroup.style.display = 'none';
+        else if (skillCompareGroup && showSkill) syncSkillCompareUI();
         if (yScaleGroup) yScaleGroup.style.display = (isGoalsTable || isPie || isTable) ? 'none' : '';
         const pieModeGroup = document.getElementById('pie-mode-group');
         // Contenuto della Torta (pacchetti/doppia) ha senso solo per origine Sales
@@ -1603,7 +1881,21 @@ function createStatModalHTML() {
 
                 <div id="stat-skill-group">
                     <label>Filtro Skill Collaboratore (opzionale):</label>
-                    <select id="stat-skill" style="width:100%; padding:8px; margin-bottom:16px;"></select>
+                    <select id="stat-skill" style="width:100%; padding:8px; margin-bottom:8px;"></select>
+                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:600; font-size:0.85rem; color:var(--text-main); margin-bottom:6px;">
+                        <input type="checkbox" id="stat-skill-compare-toggle" style="width:16px; height:16px; accent-color:var(--primary);">
+                        Attiva paragone tra Skill
+                    </label>
+                    <div id="stat-skill-compare-group" style="display:none; margin-bottom:8px;">
+                        <div id="stat-skill-compare-dropdown" class="collab-dropdown-wrapper" style="position:relative; width:100%;">
+                            <button type="button" id="stat-skill-compare-trigger" class="collab-select-trigger" aria-haspopup="listbox" aria-expanded="false" style="width:100%; justify-content:space-between; padding:8px 10px; border-radius:6px; border:1px solid var(--border); background:var(--bg-base); color:var(--text-main); display:flex; align-items:center; gap:8px;">
+                                <span id="stat-skill-compare-label" style="font-size:0.85rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Seleziona skill...</span>
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                            </button>
+                            <div id="stat-skill-compare-menu" class="collab-dropdown-menu" style="position:absolute; top:100%; left:0; right:0; z-index:50; max-height:220px; overflow-y:auto; background:var(--bg-surface); border:1px solid var(--border); border-radius:8px; box-shadow:0 8px 20px rgba(0,0,0,0.35); padding:6px; display:none; margin-top:4px;"></div>
+                        </div>
+                        <div style="font-size:0.72rem; color:var(--text-muted); margin-top:4px;">Seleziona una o più skill per confrontare la stessa metrica tra skill diverse. Ogni skill avrà una serie/colore distinto.</div>
+                    </div>
                 </div>
 
                 <div id="y-scale-custom-group" style="display:flex; flex-direction:column; gap:10px; margin-bottom:16px;">
@@ -1679,8 +1971,14 @@ function createStatModalHTML() {
 
 async function saveNewStat() {
     const type = document.getElementById('stat-type').value;
-    const activeTemplateId = await getActiveTemplateId();
+    // Determina scope: se in modifica usa scope originale, altrimenti tab attuale
+    let effScope = getCurrentStatsScope();
+    let activeTemplateId = await getActiveTemplateId(effScope);
     const currentEditingStatIdPrev = currentEditingStatId;
+    if (currentEditingStatId) {
+        const existingProbe = (await appDb.getAll('custom_stats')).find(s => s.id === currentEditingStatId);
+        if (existingProbe && existingProbe.scope) { effScope = existingProbe.scope; activeTemplateId = existingProbe.templateId; }
+    }
 
     // Tipo speciale: Tabella Obiettivi Vendita
     if (type === 'goals_table') {
@@ -1700,25 +1998,26 @@ async function saveNewStat() {
                 existing.goalsTableId = tableId;
                 existing.metric = '__goals_table__';
                 existing.metrics = [];
+                existing.scope = effScope;
                 await appDb.addMultiple('custom_stats', [existing]);
             }
             currentEditingStatId = null;
         } else {
-            const templateStats = allStats.filter(s => s.templateId === activeTemplateId || (!s.templateId && activeTemplateId === 'default'));
+            const templateStats = allStats.filter(s => (s.scope || TEMPLATE_SCOPE_TEAM) === effScope && (s.templateId === activeTemplateId || (!s.templateId && activeTemplateId === 'default')));
             const maxOrder = templateStats.reduce((max, s) => Math.max(max, s.order ?? -1), -1);
             const newStat = {
                 id: 'stat_' + Date.now(),
                 title, type: 'goals_table', goalsTableId: tableId,
                 metric: '__goals_table__', metrics: [], colors: [],
                 skill: 'ALL', product: '', groupId: null,
-                templateId: activeTemplateId, year, order: maxOrder + 1
+                templateId: activeTemplateId, scope: effScope, year, order: maxOrder + 1
             };
             await appDb.addMultiple('custom_stats', [newStat]);
         }
         document.getElementById('stat-config-modal').classList.remove('open');
         const overlay = document.getElementById('modal-overlay');
         if (overlay) overlay.classList.remove('open');
-        renderTeamStats();
+        if (effScope === TEMPLATE_SCOPE_INDIVIDUAL) renderIndividualStats(); else renderTeamStats();
         return;
     }
 
@@ -1742,7 +2041,16 @@ async function saveNewStat() {
     const primaryMetric = selectedMetrics[0];
     const rawKeys = selectedMetrics.map(m => m.replace('Performance: ', '').replace('Sales: ', '').replace('Stati: ', '').replace('Stati: ', ''));
     const title = rawKeys.join('  +  ');
-    const skill = document.getElementById('stat-skill').value;
+    const _isSkillCompare = !!(document.getElementById('stat-skill-compare-toggle')?.checked);
+    const _compareSkillsRaw = _isSkillCompare ? Array.from(document.querySelectorAll('#stat-skill-compare-menu input:checked')).map(i => i.value).filter(Boolean) : [];
+    // Validazione: se paragone attivo serve almeno 1 skill
+    if (_isSkillCompare && _compareSkillsRaw.length === 0) {
+        await appDialog.alert('Seleziona almeno una skill da confrontare oppure disattiva "Attiva paragone tra Skill".');
+        return;
+    }
+    const skill = _isSkillCompare ? 'ALL' : document.getElementById('stat-skill').value;
+    const skillCompare = _isSkillCompare;
+    const compareSkills = _isSkillCompare ? _compareSkillsRaw : [];
     const product = '';
     const groupId = (document.getElementById('stat-group')?.value || '') || null;
 
@@ -1765,6 +2073,8 @@ async function saveNewStat() {
             existing.metrics = selectedMetrics;
             existing.colors = selectedColors;
             existing.skill = skill;
+            existing.skillCompare = skillCompare;
+            existing.compareSkills = compareSkills;
             existing.type = type;
             existing.product = product;
             existing.pieMode = pieModeVal;
@@ -1776,12 +2086,13 @@ async function saveNewStat() {
             existing.y2Min = !isNaN(y2MinVal) ? y2MinVal : null;
             existing.y2Max = !isNaN(y2MaxVal) && y2MaxVal > 0 ? y2MaxVal : null;
             existing.groupId = groupId || null;
+            existing.scope = effScope;
             await appDb.addMultiple('custom_stats', [existing]);
         }
         currentEditingStatId = null;
     } else {
         const allStats = await appDb.getAll('custom_stats');
-        const templateStats = allStats.filter(s => s.templateId === activeTemplateId || (!s.templateId && activeTemplateId === 'default'));
+        const templateStats = allStats.filter(s => (s.scope || TEMPLATE_SCOPE_TEAM) === effScope && (s.templateId === activeTemplateId || (!s.templateId && activeTemplateId === 'default')));
         const maxOrder = templateStats.reduce((max, s) => Math.max(max, s.order !== undefined && s.order !== null ? s.order : -1), -1);
 
         const newStat = {
@@ -1790,7 +2101,7 @@ async function saveNewStat() {
             metric: primaryMetric,
             metrics: selectedMetrics,
             colors: selectedColors,
-            skill, type, product,
+            skill, skillCompare, compareSkills, type, product,
             pieMode: pieModeVal,
             pieGoalCenter: pieGoalCenterPctVal,
             pieGoalCenterPct: pieGoalCenterPctVal,
@@ -1801,6 +2112,7 @@ async function saveNewStat() {
             y2Max: !isNaN(y2MaxVal) && y2MaxVal > 0 ? y2MaxVal : null,
             groupId: groupId || null,
             templateId: activeTemplateId,
+            scope: effScope,
             year: window.appState.activeYear,
             order: maxOrder + 1
         };
@@ -1809,12 +2121,12 @@ async function saveNewStat() {
     }
     if (appDb.addImportLog) {
         const action = currentEditingStatIdPrev ? 'Modificata' : 'Creata';
-        appDb.addImportLog(`[${new Date().toLocaleTimeString()}] ${action} statistica "${title}" (tipo ${type})${skill && skill !== 'ALL' ? ' [' + skill + ']' : ''}.`, false, 'Statistica');
+        appDb.addImportLog(`[${new Date().toLocaleTimeString()}] ${action} statistica "${title}" (${effScope} tipo ${type})${skill && skill !== 'ALL' ? ' [' + skill + ']' : ''}.`, false, 'Statistica');
     }
     document.getElementById('stat-config-modal').classList.remove('open');
     const overlay = document.getElementById('modal-overlay');
     if (overlay) overlay.classList.remove('open');
-    renderTeamStats();
+    if (effScope === TEMPLATE_SCOPE_INDIVIDUAL) renderIndividualStats(); else renderTeamStats();
 }
 
 async function renderTeamStats() {
@@ -1825,11 +2137,11 @@ async function renderTeamStats() {
     if (prevHeight > 0) container.style.minHeight = prevHeight + 'px';
 
     const year = window.appState.activeYear;
-    const activeTemplateId = await getActiveTemplateId();
+    const activeTemplateId = await getActiveTemplateId(TEMPLATE_SCOPE_TEAM);
 
     const allStats = await appDb.getAll('custom_stats');
     const stats = allStats
-        .filter(s => s.templateId === activeTemplateId || (!s.templateId && activeTemplateId === 'default'))
+        .filter(s => (s.scope || TEMPLATE_SCOPE_TEAM) === TEMPLATE_SCOPE_TEAM && (s.templateId === activeTemplateId || (!s.templateId && activeTemplateId === 'default')))
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     
     if (stats.length === 0) {
@@ -1944,11 +2256,11 @@ async function renderIndividualStats() {
     if (isIndTabActive) {
         await handleCollaboratorTemplateSwitch(employee);
     }
-    const activeTemplateId = await getActiveTemplateId();
+    const activeTemplateId = await getActiveTemplateId(TEMPLATE_SCOPE_INDIVIDUAL);
 
     const allStats = await appDb.getAll('custom_stats');
     const stats = allStats
-        .filter(s => s.templateId === activeTemplateId || (!s.templateId && activeTemplateId === 'default'))
+        .filter(s => (s.scope || TEMPLATE_SCOPE_TEAM) === TEMPLATE_SCOPE_INDIVIDUAL && (s.templateId === activeTemplateId || (!s.templateId && activeTemplateId === 'default')))
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
     const perfData = await appDb.getAll('performance', 'year', year);
@@ -1985,7 +2297,7 @@ async function renderIndividualStats() {
     headerCard.className = 'card';
     headerCard.style.cssText = 'display:flex; align-items:center; justify-content:space-between; padding:16px 20px; margin-top:12px; margin-bottom:20px; border-radius:var(--radius); background:var(--bg-surface); border:1px solid var(--border); flex-wrap:wrap; gap:16px;';
 
-    const tpls = await getTemplates();
+    const tpls = await getTemplates(TEMPLATE_SCOPE_INDIVIDUAL);
     const currentAssignedTemplateId = window.appState?.collaboratorTemplates?.[employee] || '';
     
     let templateOptionsHtml = `<option value="">Nessuno (Default)</option>`;
@@ -2037,9 +2349,9 @@ async function renderIndividualStats() {
             window.appState.collaboratorTemplates[employee] = newTplId;
             
             if (newTplId) {
-                await appDb.setSetting('active_stat_template', newTplId);
-                const mainTplSelect = document.getElementById('stat-template-select');
-                if (mainTplSelect) mainTplSelect.value = newTplId;
+                await appDb.setSetting(getActiveTemplateKey(TEMPLATE_SCOPE_INDIVIDUAL), newTplId);
+                const indSel = document.getElementById('stat-template-select-individual') || document.getElementById('stat-template-select');
+                if (indSel) indSel.value = newTplId;
             }
             await renderStatistics();
         });
@@ -2848,6 +3160,18 @@ function getMediaTeamLineColor(hex) {
     return hslToHex(newHue, newSat, newLight);
 }
 
+function getGoalLineColor(hex) {
+    if (!hex || typeof hex !== 'string') return '#D946EF';
+    const hsl = hexToHsl(hex);
+    // Colore simile alla metrica: stessa famiglia cromatica, leggera variazione di hue/luminosità
+    // così la linea obiettivo è riconoscibile ma armonizzata con la barra/linea della metrica.
+    const shiftedHue = (hsl.h + 10) % 360;
+    const targetSat = Math.min(0.92, Math.max(hsl.s, 0.72));
+    // Luminosità: se base scura schiarisce, se chiara mantiene vivo il contrasto
+    const targetLight = hsl.l < 0.5 ? 0.58 : (hsl.l > 0.62 ? 0.52 : 0.60);
+    return hslToHex(shiftedHue, targetSat, targetLight);
+}
+
 // Genera N colori armonici attorno al colore di base, con tonalità vicine
 // (es. blu → blu, viola, ciano) e alternando chiaro/scuro per contrasto.
 // Il colore esatto scelto dall'utente rimane al centro della scala.
@@ -2945,6 +3269,12 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
     const isPerf = statConfig.metric.startsWith('Performance: ');
     const isStati = statConfig.metric.startsWith('Stati: ');
     const rawKey = statConfig.metric.replace('Performance: ', '').replace('Sales: ', '').replace('Stati: ', '').replace('Stati: ', '').replace(/^State Rcode - /, '');
+    // Colore obiettivo coordinato alla metrica (prima metrica selezionata)
+    const _goalBaseHex = (statConfig.colors && statConfig.colors[0]) || DISTINCT_COLORS[0] || '#2563EB';
+    const _goalColor = getGoalLineColor(_goalBaseHex);
+    // Paragone tra Skill: confronto stessa metrica su skill diverse (solo barre/linee/tabelle Performance)
+    const _isSkillCompare = !!(statConfig.skillCompare && Array.isArray(statConfig.compareSkills) && statConfig.compareSkills.length > 0 && isPerf && (statConfig.type === 'bar' || statConfig.type === 'line' || statConfig.type === 'table'));
+    const _compareSkillsList = _isSkillCompare ? statConfig.compareSkills.filter(Boolean).map(s => String(s)) : [];
     
     const title = document.createElement('h3');
     const rawTitleText = statConfig.title || rawKey;
@@ -2958,7 +3288,9 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
     const info = document.createElement('div');
     info.className = 'stat-info';
     let infoParts = [];
-    if (statConfig.skill && statConfig.skill !== 'ALL') {
+    if (_isSkillCompare) {
+        infoParts.push('Paragone: ' + _compareSkillsList.join(' vs '));
+    } else if (statConfig.skill && statConfig.skill !== 'ALL') {
         infoParts.push(statConfig.skill);
     } else if (isPerf) {
         infoParts.push('Tutte le Skill');
@@ -2973,6 +3305,17 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
     info.textContent = infoText;
     if (infoText) {
         card.appendChild(info);
+    }
+    if (_isSkillCompare) {
+        const compareBadge = document.createElement('div');
+        compareBadge.style.cssText = 'display:inline-flex; align-items:center; gap:6px; margin-top:4px; flex-wrap:wrap;';
+        _compareSkillsList.forEach((sk, idx) => {
+            const baseForSkill = (statConfig.colors && statConfig.colors[0]) || DISTINCT_COLORS[idx % DISTINCT_COLORS.length];
+            const skillColors = generateColorShades(baseForSkill, _compareSkillsList.length);
+            const c = skillColors[idx] || baseForSkill;
+            compareBadge.innerHTML += `<span style="display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:12px; background:${hexToRgba(c,0.12)}; border:1px solid ${hexToRgba(c,0.35)}; font-size:0.72rem; font-weight:600; color:${c};"><span style="width:7px; height:7px; border-radius:50%; background:${c}; display:inline-block;"></span>${sk}</span>`;
+        });
+        card.appendChild(compareBadge);
     }
 
     // Badge gruppo (se presente)
@@ -3085,6 +3428,9 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
     const empSet = new Set();
     const empDateMap = {};
     const aggregatedByDate = {};
+    // Strutture per paragone tra skill
+    const aggregatedBySkillDate = {}; // skill -> { monthKey -> sum }
+    const empDateMapBySkill = {}; // skill -> emp -> { monthKey -> sum }
 
     // Helper to render a cell value as HTML: zero values appear muted
     const renderCellHtml = (v, defaultColor = null) => {
@@ -3096,7 +3442,9 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
     };
 
     sourceData.forEach(row => {
-        if (isPerf && statConfig.skill && statConfig.skill !== 'ALL') {
+        if (_isSkillCompare) {
+            if (isPerf && !_compareSkillsList.includes(row.skill)) return;
+        } else if (isPerf && statConfig.skill && statConfig.skill !== 'ALL') {
             if (row.skill !== statConfig.skill) return;
         }
         if (!isPerf && statConfig.product) {
@@ -3127,6 +3475,19 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
 
         if (!aggregatedByDate[monthKey]) aggregatedByDate[monthKey] = 0;
         aggregatedByDate[monthKey] += val;
+
+        if (_isSkillCompare && isPerf) {
+            const sk = row.skill;
+            if (!aggregatedBySkillDate[sk]) aggregatedBySkillDate[sk] = {};
+            if (!aggregatedBySkillDate[sk][monthKey]) aggregatedBySkillDate[sk][monthKey] = 0;
+            aggregatedBySkillDate[sk][monthKey] += val;
+            if (emp) {
+                if (!empDateMapBySkill[sk]) empDateMapBySkill[sk] = {};
+                if (!empDateMapBySkill[sk][emp]) empDateMapBySkill[sk][emp] = {};
+                if (!empDateMapBySkill[sk][emp][monthKey]) empDateMapBySkill[sk][emp][monthKey] = 0;
+                empDateMapBySkill[sk][emp][monthKey] += val;
+            }
+        }
     });
 
     const labels = Array.from(datesSet).sort();
@@ -3215,6 +3576,74 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
     }
 
     if (statConfig.type === 'table') {
+        // --- Paragone tra Skill in Tabella ---
+        if (_isSkillCompare) {
+            const metricsListCmp = statConfig.metrics && statConfig.metrics.length > 0 ? statConfig.metrics : [statConfig.metric];
+            const baseForCmp = (statConfig.colors && statConfig.colors[0]) || DISTINCT_COLORS[0] || '#2563EB';
+            const skillColorsCmp = generateColorShades(baseForCmp, _compareSkillsList.length);
+            // Helper per calcolare valore per skill+metrica per mese (team o individuale)
+            function getSkillMetricMonthVal(metric, skillName, monthKey) {
+                const isP = metric.startsWith('Performance: ');
+                const rKey = metric.replace('Performance: ', '').replace('Sales: ', '').replace('Stati: ', '');
+                const sData = isP ? perfData : salesData;
+                if (isIndividual && employeeName) {
+                    const map = empDateMapBySkill[skillName] && empDateMapBySkill[skillName][employeeName];
+                    const v = map ? map[monthKey] : undefined;
+                    return v !== undefined ? v : 0;
+                }
+                // Team: media tra collaboratori per quella skill, o somma se nessun collaboratore? usa media
+                const bySkill = empDateMapBySkill[skillName] || {};
+                let sum = 0, cnt = 0;
+                Object.keys(bySkill).forEach(emp => {
+                    const v = bySkill[emp][monthKey];
+                    if (v !== undefined) { sum += v; cnt++; }
+                });
+                if (cnt > 0) return Math.round(sum / cnt);
+                // fallback su aggregato skill
+                const agg = aggregatedBySkillDate[skillName] || {};
+                return agg[monthKey] !== undefined ? agg[monthKey] : 0;
+            }
+            let html = `<table class="data-table"><thead><tr><th scope="col">Skill</th>`;
+            if (metricsListCmp.length > 1) html += `<th scope="col">Metrica</th>`;
+            displayLabels.forEach(l => { html += `<th scope="col" style="text-align:center;">${l}</th>`; });
+            html += `<th scope="col" style="text-align:center; background:var(--bg-base); color:var(--primary);">Media</th>`;
+            html += '</tr></thead><tbody>';
+            metricsListCmp.forEach((m, mIdx) => {
+                const rKey = m.replace('Performance: ', '').replace('Sales: ', '').replace('Stati: ', '');
+                const isFirstMetric = mIdx === 0;
+                _compareSkillsList.forEach((sk, sIdx) => {
+                    const color = skillColorsCmp[sIdx % skillColorsCmp.length];
+                    const rowBg = (metricsListCmp.length > 1 && !isFirstMetric && sIdx === 0) ? 'background:rgba(127,127,127,0.04);' : '';
+                    html += `<tr style="${rowBg}">`;
+                    html += `<td style="font-weight:600; white-space:nowrap;"><span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:8px; height:8px; border-radius:50%; background:${color}; display:inline-block;"></span>${sk}</span></td>`;
+                    if (metricsListCmp.length > 1) {
+                        html += `<td style="font-weight:600; white-space:nowrap;">${rKey}</td>`;
+                    }
+                    let _rowSum = 0, _rowCnt = 0;
+                    labels.forEach(d => {
+                        const rawVal = datesWithData.has(d) ? getSkillMetricMonthVal(m, sk, d) : '';
+                        const cellVal = (typeof rawVal === 'number') ? Math.round(rawVal) : rawVal;
+                        if (typeof cellVal === 'number') { _rowSum += cellVal; _rowCnt++; }
+                        html += `<td style="text-align:center;">${renderCellHtml(cellVal, cellVal===0?null:color)}</td>`;
+                    });
+                    const _avg = _rowCnt > 0 ? Math.round(_rowSum / _rowCnt) : '';
+                    html += `<td style="text-align:center; font-weight:700; background:var(--bg-base); color:${color};">${_avg === '' ? '' : _avg}</td>`;
+                    html += '</tr>';
+                });
+            });
+            if (showTeamGoal && relevantGoal) {
+                html += `<tr style="font-weight:700; background: rgba(127,127,127,0.05); border-top: 1px dashed var(--border);"><td style="color:${_goalColor};">Obiettivo</td>`;
+                if (metricsListCmp.length > 1) html += `<td style="color:${_goalColor};"></td>`;
+                labels.forEach(() => {
+                    const targetVal = relevantGoal.target !== undefined && relevantGoal.target !== null ? relevantGoal.target : '';
+                    html += `<td style="text-align:center; color: ${_goalColor}; font-weight:700;">${targetVal}</td>`;
+                });
+                const _gAvg = relevantGoal.target !== undefined && relevantGoal.target !== null ? relevantGoal.target : '';
+                html += `<td style="text-align:center; color:${_goalColor}; font-weight:700; background:var(--bg-base);">${_gAvg}</td></tr>`;
+            }
+            html += '</tbody></table>';
+            canvasContainer.innerHTML = html;
+        } else {
         const metricsList = statConfig.metrics && statConfig.metrics.length > 0 ? statConfig.metrics : [statConfig.metric];
         
         if (metricsList.length > 1 && !teamAvgOnly && !isIndividual) {
@@ -3288,13 +3717,13 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
 
             if (showTeamGoal && relevantGoal) {
                 html += '<tr style="font-weight:700; background: rgba(127,127,127,0.05); border-top: 1px dashed var(--border);">';
-                html += `<td style="color:#D946EF;">Obiettivo</td><td style="color:#D946EF;"></td>`;
+                html += `<td style="color:${_goalColor};">Obiettivo</td><td style="color:${_goalColor};"></td>`;
                 labels.forEach(() => {
                     const targetVal = relevantGoal.target !== undefined && relevantGoal.target !== null ? relevantGoal.target : '';
-                    html += `<td style="text-align:center; color: #D946EF; font-weight:700;">${targetVal}</td>`;
+                    html += `<td style="text-align:center; color: ${_goalColor}; font-weight:700;">${targetVal}</td>`;
                 });
                 const _gAvg = relevantGoal.target !== undefined && relevantGoal.target !== null ? relevantGoal.target : '';
-                html += `<td style="text-align:center; color:#D946EF; font-weight:700; background:var(--bg-base);">${_gAvg}</td>`;
+                html += `<td style="text-align:center; color:${_goalColor}; font-weight:700; background:var(--bg-base);">${_gAvg}</td>`;
                 html += '</tr>';
             }
 
@@ -3363,13 +3792,13 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
 
             if (showTeamGoal && relevantGoal) {
                 html += '<tr style="font-weight:700; background: rgba(127,127,127,0.05); border-top: 1px dashed var(--border);">';
-                html += `<td style="color:#D946EF;">Obiettivo</td>`;
+                html += `<td style="color:${_goalColor};">Obiettivo</td>`;
                 labels.forEach(() => {
                     const targetVal = relevantGoal.target !== undefined && relevantGoal.target !== null ? relevantGoal.target : '';
-                    html += `<td style="text-align:center; color: #D946EF; font-weight:700;">${targetVal}</td>`;
+                    html += `<td style="text-align:center; color: ${_goalColor}; font-weight:700;">${targetVal}</td>`;
                 });
                 const _gAvg = relevantGoal.target !== undefined && relevantGoal.target !== null ? relevantGoal.target : '';
-                html += `<td style="text-align:center; color:#D946EF; font-weight:700; background:var(--bg-base);">${_gAvg}</td>`;
+                html += `<td style="text-align:center; color:${_goalColor}; font-weight:700; background:var(--bg-base);">${_gAvg}</td>`;
                 html += '</tr>';
             }
 
@@ -3416,13 +3845,13 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
 
             if (showTeamGoal && relevantGoal) {
                 html += '<tr style="font-weight:700; background: rgba(127,127,127,0.05); border-top: 1px dashed var(--border);">';
-                html += `<td style="color:#D946EF;">Obiettivo</td>`;
+                html += `<td style="color:${_goalColor};">Obiettivo</td>`;
                 labels.forEach(() => {
                     const targetVal = relevantGoal.target !== undefined && relevantGoal.target !== null ? relevantGoal.target : '';
-                    html += `<td style="text-align:center; color: #D946EF; font-weight:700;">${targetVal}</td>`;
+                    html += `<td style="text-align:center; color: ${_goalColor}; font-weight:700;">${targetVal}</td>`;
                 });
                 const _goalAvg = relevantGoal.target !== undefined && relevantGoal.target !== null ? relevantGoal.target : '';
-                html += `<td style="text-align:center; color:#D946EF; font-weight:700; background:var(--bg-base);">${_goalAvg}</td>`;
+                html += `<td style="text-align:center; color:${_goalColor}; font-weight:700; background:var(--bg-base);">${_goalAvg}</td>`;
                 html += '</tr>';
             }
 
@@ -3457,13 +3886,13 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
 
             if (showTeamGoal && relevantGoal) {
                 html += '<tr style="font-weight:700; background: rgba(127,127,127,0.05); border-top: 1px dashed var(--border);">';
-                html += `<td style="color:#D946EF;">Obiettivo</td>`;
+                html += `<td style="color:${_goalColor};">Obiettivo</td>`;
                 labels.forEach(() => {
                     const targetVal = relevantGoal.target !== undefined && relevantGoal.target !== null ? relevantGoal.target : '';
-                    html += `<td style="text-align:center; color: #D946EF; font-weight:700;">${targetVal}</td>`;
+                    html += `<td style="text-align:center; color: ${_goalColor}; font-weight:700;">${targetVal}</td>`;
                 });
                 const _gAvg = relevantGoal.target !== undefined && relevantGoal.target !== null ? relevantGoal.target : '';
-                html += `<td style="text-align:center; color:#D946EF; font-weight:700; background:var(--bg-base);">${_gAvg}</td>`;
+                html += `<td style="text-align:center; color:${_goalColor}; font-weight:700; background:var(--bg-base);">${_gAvg}</td>`;
                 html += '</tr>';
             }
 
@@ -3515,19 +3944,20 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
 
             if (showTeamGoal && relevantGoal) {
                 html += '<tr style="font-weight:700; background: rgba(127,127,127,0.05); border-top: 1px dashed var(--border);">';
-                html += `<td style="color:#D946EF;">Obiettivo</td>`;
+                html += `<td style="color:${_goalColor};">Obiettivo</td>`;
                 labels.forEach(() => {
                     const targetVal = relevantGoal.target !== undefined && relevantGoal.target !== null ? relevantGoal.target : '';
-                    html += `<td style="text-align:center; color: #D946EF; font-weight:700;">${targetVal}</td>`;
+                    html += `<td style="text-align:center; color: ${_goalColor}; font-weight:700;">${targetVal}</td>`;
                 });
                 const _gAvg = relevantGoal.target !== undefined && relevantGoal.target !== null ? relevantGoal.target : '';
-                html += `<td style="text-align:center; color:#D946EF; font-weight:700; background:var(--bg-base);">${_gAvg}</td>`;
+                html += `<td style="text-align:center; color:${_goalColor}; font-weight:700; background:var(--bg-base);">${_gAvg}</td>`;
                 html += '</tr>';
             }
 
             html += '</tbody></table>';
             canvasContainer.innerHTML = html;
         }
+        } // chiusura else paragone skill
     } else if (statConfig.type === 'pie') {
         // --- Grafico a Torta ---
         const metricsList = statConfig.metrics && statConfig.metrics.length > 0 ? statConfig.metrics : [statConfig.metric];
@@ -3950,7 +4380,103 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
         const isBar = statConfig.type === 'bar';
         const metricsList = statConfig.metrics && statConfig.metrics.length > 0 ? statConfig.metrics : [statConfig.metric];
 
-        if (metricsList.length > 1 && !teamAvgOnly) {
+        if (_isSkillCompare) {
+            // Paragone tra Skill: mostra separatamente la stessa metrica per ogni skill selezionata
+            const baseForSkills = colorsList[0] || DISTINCT_COLORS[0];
+            if (metricsList.length > 1) {
+                // Multi-metrica + paragone: combinazioni metrica x skill
+                metricsList.forEach((m, mIdx) => {
+                    const rKey = m.replace('Performance: ', '').replace('Sales: ', '').replace('Stati: ', '');
+                    const baseColor = colorsList[mIdx % colorsList.length];
+                    const skillShades = generateColorShades(baseColor, _compareSkillsList.length);
+                    const yAxisID = (metricsList.length > 1 && mIdx > 0) ? 'y2' : 'y';
+                    _compareSkillsList.forEach((sk, sIdx) => {
+                        const color = skillShades[sIdx % skillShades.length];
+                        const pts = (() => {
+                            if (isIndividual && employeeName) {
+                                const map = empDateMapBySkill[sk] && empDateMapBySkill[sk][employeeName];
+                                return labels.map(l => {
+                                    if (!datesWithData.has(l)) return null;
+                                    const v = map ? map[l] : undefined;
+                                    return v !== undefined ? v : 0;
+                                });
+                            }
+                            const bySkill = empDateMapBySkill[sk] || {};
+                            return labels.map(l => {
+                                if (!datesWithData.has(l)) return null;
+                                let sum = 0, cnt = 0;
+                                Object.keys(bySkill).forEach(emp => {
+                                    const v = bySkill[emp][l];
+                                    if (v !== undefined) { sum += v; cnt++; }
+                                });
+                                if (cnt > 0) return Math.round(sum / cnt);
+                                const agg = aggregatedBySkillDate[sk] || {};
+                                return agg[l] !== undefined ? agg[l] : 0;
+                            });
+                        })();
+                        datasets.push({
+                            label: `${rKey} (${sk})`,
+                            data: pts,
+                            type: isBar ? 'bar' : 'line',
+                            yAxisID: yAxisID,
+                            backgroundColor: isBar ? hexToRgba(color, 0.85) : hexToRgba(color, 0.15),
+                            borderColor: color,
+                            borderWidth: isBar ? 1 : 1.8,
+                            borderRadius: isBar ? 4 : 0,
+                            minBarLength: isBar ? 4 : 0,
+                            pointRadius: 0,
+                            pointHoverRadius: isBar ? 0 : 5,
+                            pointBackgroundColor: color,
+                            tension: 0.35,
+                            order: 2
+                        });
+                    });
+                });
+            } else {
+                const skillShades = generateColorShades(baseForSkills, _compareSkillsList.length);
+                _compareSkillsList.forEach((sk, idx) => {
+                    const color = skillShades[idx % skillShades.length];
+                    const pts = (() => {
+                        if (isIndividual && employeeName) {
+                            const map = empDateMapBySkill[sk] && empDateMapBySkill[sk][employeeName];
+                            return labels.map(l => {
+                                if (!datesWithData.has(l)) return null;
+                                const v = map ? map[l] : undefined;
+                                return v !== undefined ? v : 0;
+                            });
+                        }
+                        const bySkill = empDateMapBySkill[sk] || {};
+                        return labels.map(l => {
+                            if (!datesWithData.has(l)) return null;
+                            let sum = 0, cnt = 0;
+                            Object.keys(bySkill).forEach(emp => {
+                                const v = bySkill[emp][l];
+                                if (v !== undefined) { sum += v; cnt++; }
+                            });
+                            if (cnt > 0) return Math.round(sum / cnt);
+                            const agg = aggregatedBySkillDate[sk] || {};
+                            return agg[l] !== undefined ? agg[l] : 0;
+                        });
+                    })();
+                    datasets.push({
+                        label: sk,
+                        data: pts,
+                        type: isBar ? 'bar' : 'line',
+                        backgroundColor: isBar ? hexToRgba(color, 0.85) : hexToRgba(color, 0.15),
+                        borderColor: color,
+                        borderWidth: isBar ? 1 : 1.8,
+                        borderRadius: isBar ? 4 : 0,
+                        minBarLength: isBar ? 4 : 0,
+                        pointRadius: 0,
+                        pointHoverRadius: isBar ? 0 : 5,
+                        pointBackgroundColor: color,
+                        tension: 0.35,
+                        order: 2
+                    });
+                });
+            }
+            // In modalità paragone, la Media Team generale non viene mostrata (già visibile per skill)
+        } else if (metricsList.length > 1 && !teamAvgOnly) {
             if (isIndividual) {
                 metricsList.forEach((m, idx) => {
                     const isP = m.startsWith('Performance: ');
@@ -4393,10 +4919,14 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
                 },
                 plugins: {
                     legend: {
-                        display: metricsList.length > 1,
+                        display: (metricsList.length > 1 || _isSkillCompare),
                         position: 'bottom',
                         align: 'start',
                         onClick: function(e, legendItem, legend) {
+                            if (_isSkillCompare) {
+                                Chart.defaults.plugins.legend.onClick.call(this, e, legendItem, legend);
+                                return;
+                            }
                             if (metricsList.length > 1 && legendItem.metricIndex !== undefined) {
                                 const idx = legendItem.metricIndex;
                                 const chart = legend.chart;
@@ -4422,6 +4952,19 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
                             boxWidth: 12,
                             generateLabels: function(chart) {
                                 const textColor = getComputedStyle(document.documentElement).getPropertyValue('--text-main').trim() || '#e2e8f0';
+                                if (_isSkillCompare) {
+                                    return chart.data.datasets.map((ds, idx) => {
+                                        const isHidden = !chart.isDatasetVisible(idx);
+                                        return {
+                                            text: ds.label,
+                                            fillStyle: ds.borderColor || ds.backgroundColor,
+                                            strokeStyle: ds.borderColor || ds.backgroundColor,
+                                            fontColor: textColor,
+                                            hidden: isHidden,
+                                            datasetIndex: idx
+                                        };
+                                    });
+                                }
                                 if (metricsList.length > 1) {
                                     return metricsList.map((m, idx) => {
                                         const rKey = m.replace('Performance: ', '').replace('Sales: ', '').replace('Stati: ', '');
@@ -4446,7 +4989,8 @@ async function buildStatCard(statConfig, perfData, salesData, statiData, goals, 
                     fullWidthGoal: relevantGoal ? {
                         target: relevantGoal.target,
                         maxTarget: maxTarget,
-                        minTarget: minTarget
+                        minTarget: minTarget,
+                        color: getGoalLineColor((typeof colorsList !== 'undefined' && colorsList[0]) ? colorsList[0] : (statConfig.colors && statConfig.colors[0]) || '#2563EB')
                     } : null
                 },
                 scales: scalesConfig
@@ -4500,10 +5044,11 @@ async function renderReorderList() {
     const container = document.getElementById('reorder-stat-list');
     if (!container) return;
 
-    const activeTemplateId = await getActiveTemplateId();
+    const effScope = getCurrentStatsScope();
+    const activeTemplateId = await getActiveTemplateId(effScope);
     const allStats = await appDb.getAll('custom_stats');
     let stats = allStats
-        .filter(s => s.templateId === activeTemplateId || (!s.templateId && activeTemplateId === 'default'))
+        .filter(s => (s.scope || TEMPLATE_SCOPE_TEAM) === effScope && (s.templateId === activeTemplateId || (!s.templateId && activeTemplateId === 'default')))
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
     if (stats.length === 0) {
@@ -4846,8 +5391,9 @@ async function buildSingleGoalsActualTable(year, tableId, perfData, salesData, e
 
             if (p.mode === 'team') {
                 const teamTotal = savedTargets['TEAM_' + p.key] ?? 0;
+                const cellBg = goalCellStyle(actualVal, teamTotal, p);
                 rowHtml += `
-                    <td style="padding:8px 10px; text-align:center; border-right:1px solid var(--border); font-family:monospace; font-weight:700; color:var(--text-main);">${formatVal(actualVal, p.isCHF)}</td>`;
+                    <td style="padding:8px 10px; text-align:center; border-right:1px solid var(--border); font-family:monospace; font-weight:700; color:var(--text-main); ${cellBg}">${formatVal(actualVal, p.isCHF)}</td>`;
                 if (empIdx === 0) {
                     rowHtml += `
                         <td rowspan="${employees.length}" style="padding:12px; text-align:center; vertical-align:middle; border-right:1px solid var(--border); background:rgba(99,102,241,0.03); font-weight:800; color:var(--primary); font-family:monospace; font-size:0.95rem;">

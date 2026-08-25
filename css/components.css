@@ -1055,6 +1055,7 @@ input:checked + .slider:before {
 }
 .db-pivot-table th {
     background: var(--bg-base);
+    background-color: var(--bg-base);
     color: var(--text-muted);
     font-size: 0.68rem;
     font-weight: 700;
@@ -1075,6 +1076,8 @@ input:checked + .slider:before {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     box-shadow: 0 1px 0 var(--border);
+    background-clip: padding-box;
+    isolation: isolate;
 }
 .db-pivot-table th.db-pivot-sortable {
     cursor: pointer;
@@ -1089,10 +1092,10 @@ input:checked + .slider:before {
     background: var(--bg-surface-hover);
 }
 .db-pivot-sort-icon {
-    display: inline-flex;
-    vertical-align: middle;
-    margin-left: 4px;
-    opacity: 0.9;
+    display: none !important;
+}
+.sort-icon-slot {
+    display: none !important;
 }
 .db-pivot-table td {
     text-align: right;
@@ -1105,6 +1108,7 @@ input:checked + .slider:before {
     left: 0;
     z-index: 3;
     background: var(--bg-surface);
+    background-color: var(--bg-surface);
     text-align: left;
     font-weight: 600;
     width: 150px;
@@ -1117,10 +1121,13 @@ input:checked + .slider:before {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     box-shadow: 1px 0 0 var(--border);
+    background-clip: padding-box;
+    isolation: isolate;
 }
 .db-pivot-table th:first-child {
     z-index: 5;
     background: var(--bg-base);
+    background-color: var(--bg-base);
     white-space: nowrap;
     vertical-align: bottom;
     box-shadow: 1px 1px 0 var(--border);
@@ -1131,6 +1138,7 @@ input:checked + .slider:before {
     left: 150px;
     z-index: 3;
     background: var(--bg-surface);
+    background-color: var(--bg-surface);
     text-align: center;
     width: 72px;
     min-width: 64px;
@@ -1140,11 +1148,25 @@ input:checked + .slider:before {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     box-shadow: 1px 0 0 var(--border);
+    background-clip: padding-box;
+    isolation: isolate;
 }
 .db-pivot-table th:nth-child(2) {
     z-index: 5;
     background: var(--bg-base);
+    background-color: var(--bg-base);
     box-shadow: 1px 1px 0 var(--border);
+}
+/* Fix trasparenza su righe alternate/hover per colonne sticky: mantengono sfondo opaco */
+.db-pivot-table tbody tr:nth-child(even) td:first-child,
+.db-pivot-table tbody tr:nth-child(even) td:nth-child(2) {
+    background: var(--bg-surface);
+    background-color: var(--bg-surface);
+}
+.db-pivot-table tbody tr:hover td:first-child,
+.db-pivot-table tbody tr:hover td:nth-child(2) {
+    background: var(--bg-surface-hover);
+    background-color: var(--bg-surface-hover);
 }
 /* Colonne metriche: larghezza fissa uguale per tutte, calcolata via JS in --pivot-col-w, con limite 80–140px */
 .db-pivot-table th:nth-child(n+3),
@@ -1161,6 +1183,7 @@ input:checked + .slider:before {
 }
 .db-pivot-table tbody tr:hover td {
     background: var(--bg-surface-hover);
+    box-shadow: inset 0 1px 0 var(--primary), inset 0 -1px 0 var(--primary);
 }
 .db-pivot-table td:first-child:hover,
 .db-pivot-table td:nth-child(2):hover {
@@ -2147,5 +2170,41 @@ select option {
 
 @keyframes changelog-spin {
     to { transform: rotate(360deg); }
+}
+
+/* Popup Gestione Template - selezione Team/Singolo ben evidente */
+.tpl-scope-tab {
+    background: var(--bg-base);
+    border: 1.5px solid var(--border);
+    color: var(--text-muted);
+    transition: all var(--transition);
+    position: relative;
+}
+.tpl-scope-tab:hover {
+    background: var(--bg-surface-hover);
+    border-color: var(--text-muted);
+    color: var(--text-main);
+}
+.tpl-scope-tab.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+    font-weight: 700;
+    box-shadow: 0 2px 10px rgba(37, 99, 235, 0.35);
+}
+.tpl-scope-tab.active svg {
+    color: #fff;
+}
+.tpl-scope-tab.active::after {
+    content: '';
+    position: absolute;
+    bottom: -6px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 0;
+    height: 0;
+    border-left: 6px solid transparent;
+    border-right: 6px solid transparent;
+    border-top: 6px solid var(--primary);
 }
 

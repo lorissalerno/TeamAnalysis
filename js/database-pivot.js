@@ -203,6 +203,14 @@
         const searchTerm = (document.getElementById('db-search-input') ? document.getElementById('db-search-input').value : '').toLowerCase().trim();
         const activeFilters = window.appState.dbCategoryFilters || null;
 
+        // Preserva scroll orizzontale/verticale del pivot per non perdere la colonna cliccata su ordinamento A-Z
+        const prevScrolls = Array.from(container.querySelectorAll('.db-pivot-scroll')).map(el => ({ left: el.scrollLeft, top: el.scrollTop }));
+        let prevScrollFallback = null;
+        if (prevScrolls.length === 0) {
+            const singlePrev = container.querySelector('.db-pivot-scroll');
+            if (singlePrev) prevScrollFallback = { left: singlePrev.scrollLeft, top: singlePrev.scrollTop };
+        }
+
         container.innerHTML = '';
 
         const skillSet = new Set();
@@ -279,8 +287,8 @@
                     const dir = pivotSort.dir === 'desc' ? -1 : 1;
                     rows.sort((a,b) => {
                         if (pivotSort.col === 'employee') {
-                            const na = (window.getDisplayName ? window.getDisplayName(a.employee) : a.employee).toLowerCase();
-                            const nb = (window.getDisplayName ? window.getDisplayName(b.employee) : b.employee).toLowerCase();
+                            const na = (a.employee || '').toLowerCase();
+                            const nb = (b.employee || '').toLowerCase();
                             return na.localeCompare(nb,'it')*dir;
                         }
                         if (pivotSort.col === 'month') {
@@ -298,8 +306,8 @@
                     });
                 } else {
                     rows.sort((a,b) => {
-                        const na = (window.getDisplayName ? window.getDisplayName(a.employee) : a.employee).toLowerCase();
-                        const nb = (window.getDisplayName ? window.getDisplayName(b.employee) : b.employee).toLowerCase();
+                        const na = (a.employee || '').toLowerCase();
+                        const nb = (b.employee || '').toLowerCase();
                         if (na !== nb) return na.localeCompare(nb,'it');
                         return (a.date||'').localeCompare(b.date||'');
                     });
@@ -383,8 +391,8 @@
                 const dir = sSort.dir === 'desc' ? -1 : 1;
                 rows.sort((a,b) => {
                     if (sSort.col==='employee') {
-                        const na=(window.getDisplayName?window.getDisplayName(a.employee):a.employee).toLowerCase();
-                        const nb=(window.getDisplayName?window.getDisplayName(b.employee):b.employee).toLowerCase();
+                        const na=(a.employee || '').toLowerCase();
+                        const nb=(b.employee || '').toLowerCase();
                         return na.localeCompare(nb,'it')*dir;
                     }
                     if (sSort.col==='month') {
@@ -404,8 +412,8 @@
                 });
             } else {
                 rows.sort((a,b) => {
-                    const na = (window.getDisplayName ? window.getDisplayName(a.employee) : a.employee).toLowerCase();
-                    const nb = (window.getDisplayName ? window.getDisplayName(b.employee) : b.employee).toLowerCase();
+                    const na = (a.employee || '').toLowerCase();
+                    const nb = (b.employee || '').toLowerCase();
                     if (na !== nb) return na.localeCompare(nb,'it');
                     return (a.ym||'').localeCompare(b.ym||'');
                 });
@@ -479,8 +487,8 @@
                     const dir = stSort.dir === 'desc' ? -1 : 1;
                     rows.sort((a,b) => {
                         if (stSort.col==='employee') {
-                            const na=(window.getDisplayName?window.getDisplayName(a.employee):a.employee).toLowerCase();
-                            const nb=(window.getDisplayName?window.getDisplayName(b.employee):b.employee).toLowerCase();
+                            const na=(a.employee || '').toLowerCase();
+                            const nb=(b.employee || '').toLowerCase();
                             return na.localeCompare(nb,'it')*dir;
                         }
                         if (stSort.col==='month') {
@@ -498,8 +506,8 @@
                     });
                 } else {
                     rows.sort((a,b) => {
-                        const na = (window.getDisplayName ? window.getDisplayName(a.employee) : a.employee).toLowerCase();
-                        const nb = (window.getDisplayName ? window.getDisplayName(b.employee) : b.employee).toLowerCase();
+                        const na = (a.employee || '').toLowerCase();
+                        const nb = (b.employee || '').toLowerCase();
                         if (na !== nb) return na.localeCompare(nb,'it');
                         return (a.date||'').localeCompare(b.date||'');
                     });
@@ -555,9 +563,37 @@
         // applica larghezza colonne fissa, uguale per tutte, in base alla pagina (con limite 80–140px)
         if (rendered) {
             bindPivotSortHandlers(container);
+            // ripristina scroll orizzontale/verticale dopo re-render per restare sulla colonna cliccata
+            const newScrolls = container.querySelectorAll('.db-pivot-scroll');
+            newScrolls.forEach((el, idx) => {
+                const prev = prevScrolls[idx] || prevScrollFallback;
+                if (prev) {
+                    el.scrollLeft = prev.left;
+                    el.scrollTop = prev.top;
+                }
+            });
+            // fallback: se un solo scroll e prev era vuoto, ripristina dopo layout
+            if (newScrolls.length === 0 && prevScrollFallback) {
+                requestAnimationFrame(() => {
+                    const el = container.querySelector('.db-pivot-scroll');
+                    if (el) {
+                        el.scrollLeft = prevScrollFallback.left;
+                        el.scrollTop = prevScrollFallback.top;
+                    }
+                });
+            }
             // rinvia di un tick per avere cardW corretto dopo display:block
             requestAnimationFrame(() => applyPivotColWidths());
-            setTimeout(applyPivotColWidths, 80);
+            setTimeout(() => {
+                applyPivotColWidths();
+                // riapplica scroll dopo ricalcolo larghezze che può resettare
+                newScrolls.forEach((el, idx) => {
+                    const prev = prevScrolls[idx] || prevScrollFallback;
+                    if (prev) {
+                        el.scrollLeft = prev.left;
+                    }
+                });
+            }, 80);
         }
 
         const counter = document.getElementById('db-pivot-counter');

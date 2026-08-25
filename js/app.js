@@ -57,9 +57,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     updateThemeTooltip(savedTheme);
 
     const savedAnon = await appDb.getSetting('isAnonymous', false);
-    document.getElementById('anon-toggle').checked = savedAnon;
-    window.appState.isAnonymous = savedAnon;
+    const savedAnonLocked = await appDb.getSetting('isAnonymousLocked', false);
+    window.appState.isAnonymousLocked = !!savedAnonLocked;
+    if (window.appState.isAnonymousLocked) {
+        document.getElementById('anon-toggle').checked = true;
+        window.appState.isAnonymous = true;
+        await appDb.setSetting('isAnonymous', true);
+    } else {
+        document.getElementById('anon-toggle').checked = savedAnon;
+        window.appState.isAnonymous = savedAnon;
+    }
     updateAnonToggleLabel();
+    applyAnonymousLockUI();
+
+    // Migrazione template scope Team/Individuale (se disponibile)
+    if (window.ensureScopedTemplates) { try { await window.ensureScopedTemplates(); } catch(e) {} }
 
     const savedYear = await appDb.getSetting('activeYear', window.appState.activeYear);
     window.appState.activeYear = savedYear;
@@ -159,6 +171,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (tc) tc.style.display = 'flex';
                 if (ic) ic.style.display = 'none';
                 if (cc) cc.style.display = 'flex';
+                if (window._syncTemplateSelectVisibility) window._syncTemplateSelectVisibility();
                 if (window.renderTeamStats) {
                     window.renderTeamStats();
                 }
@@ -170,6 +183,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (tc) tc.style.display = 'none';
                 if (ic) ic.style.display = 'flex';
                 if (cc) cc.style.display = 'none';
+                if (window._syncTemplateSelectVisibility) window._syncTemplateSelectVisibility();
                 if (window.handleCollaboratorTemplateSwitch) {
                     const select = document.getElementById('individual-select');
                     const savedEmployee = await appDb.getSetting('stat_selected_employee', '');
@@ -219,9 +233,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Anon Toggle — aggiorna solo la sezione attiva per evitare reload visivo mantenendo lo scroll
     document.getElementById('anon-toggle').addEventListener('change', async (e) => {
+        if (window.appState.isAnonymousLocked) {
+            e.target.checked = true;
+            await appDialog.alert('Modalità anonima bloccata: hai importato un backup anonimo, i nomi originali non sono disponibili.');
+            return;
+        }
         window.appState.isAnonymous = e.target.checked;
         await appDb.setSetting('isAnonymous', e.target.checked);
         updateAnonToggleLabel();
+        applyAnonymousLockUI();
 
         const contentEl = document.querySelector('.content');
         const savedScroll = contentEl ? contentEl.scrollTop : 0;
@@ -435,8 +455,8 @@ async function populateSkillsUI() {
     if (filterSelect) {
         const currentFilter = filterSelect.value;
         filterSelect.innerHTML = `
-            <option value="ALL">Tutte le fonti (Performance & Sales)</option>
-            <option value="SALES">Solo Sales</option>
+            <option value="ALL">Tutte le fonti (Performance & Vendite)</option>
+            <option value="SALES">Solo Vendite</option>
         `;
         skills.forEach(skill => {
             const opt = document.createElement('option');
@@ -500,8 +520,33 @@ async function updateCollabCountBadge() {
 
 function updateAnonToggleLabel() {
     const label = document.getElementById('anon-label');
-    if (label) label.textContent = window.appState.isAnonymous ? 'Anonimo' : 'Nominativo';
+    if (!label) return;
+    const locked = !!window.appState.isAnonymousLocked;
+    if (locked) {
+        label.textContent = 'Anonimo (bloccato)';
+    } else {
+        label.textContent = window.appState.isAnonymous ? 'Anonimo' : 'Nominativo';
+    }
 }
+function applyAnonymousLockUI() {
+    const toggle = document.getElementById('anon-toggle');
+    const wrap = toggle ? toggle.closest('.toggle-switch') : null;
+    const locked = !!window.appState.isAnonymousLocked;
+    if (toggle) {
+        toggle.disabled = locked;
+        toggle.style.cursor = locked ? 'not-allowed' : '';
+        if (locked) toggle.setAttribute('aria-disabled', 'true');
+        else toggle.removeAttribute('aria-disabled');
+    }
+    if (wrap) {
+        wrap.style.opacity = locked ? '0.7' : '';
+        wrap.setAttribute('data-tooltip', locked ? 'Backup anonimo: nomi originali non disponibili — sblocco in Impostazioni con reset' : 'Modalità Anonima');
+        wrap.style.cursor = locked ? 'not-allowed' : '';
+        const labelEl = document.getElementById('anon-label');
+        if (labelEl) labelEl.style.cursor = locked ? 'not-allowed' : '';
+    }
+}
+window.applyAnonymousLockUI = applyAnonymousLockUI;
 
 window.getDisplayName = function(realName) {
     if (!window.appState.isAnonymous) return realName;
@@ -649,7 +694,7 @@ function setupImports() {
 
             let confirmMsg = "";
             if (isAll) {
-                confirmMsg = `Sei sicuro di voler eliminare TUTTI i dati (Performance e Sales) per l'anno ${activeYear}?`;
+                confirmMsg = `Sei sicuro di voler eliminare TUTTI i dati (Performance e Vendite) per l'anno ${activeYear}?`;
             } else {
                 const activeList = Array.from(activeFilters).join(', ');
                 const searchNote = searchTerm ? ` e che corrispondono alla ricerca "${searchInput.value.trim()}"` : '';
@@ -664,7 +709,7 @@ function setupImports() {
             }
             if (salesToDelete.length > 0) {
                 for (const r of salesToDelete) await appDb.deleteRecord('sales', r.id);
-                logImport(`Eliminati ${salesToDelete.length} record Sales per l'anno ${activeYear}.`);
+                logImport(`Eliminati ${salesToDelete.length} record Vendite per l'anno ${activeYear}.`);
             }
 
             await refreshYearsList();
@@ -763,7 +808,7 @@ function setupImports() {
                 
                 const skippedSales = await appDb.addMultiple('sales', parsed.data);
                 const addedSales = parsed.data.length - skippedSales;
-                let salesLog = `Importati ${addedSales} record in Sales.`;
+                let salesLog = `Importati ${addedSales} record in Vendite.`;
                 if (skippedSales > 0) {
                     salesLog += ` ${skippedSales} record duplicati ignorati.`;
                 }
@@ -1136,7 +1181,7 @@ async function renderImportedData() {
             const salesChip = document.createElement('button');
             salesChip.type = 'button';
             salesChip.className = `db-filter-chip chip-sales ${isSalesActive ? 'active' : 'inactive'}`;
-            salesChip.title = isSalesActive ? 'Disattiva visualizzazione Sales' : 'Attiva visualizzazione Sales';
+            salesChip.title = isSalesActive ? 'Disattiva visualizzazione Vendite' : 'Attiva visualizzazione Vendite';
             salesChip.innerHTML = `
                 <span class="chip-state-icon">
                     ${isSalesActive 
@@ -1144,7 +1189,7 @@ async function renderImportedData() {
                         : '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" opacity="0.6"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>'
                     }
                 </span>
-                <span>Sales</span>
+                <span>Vendite</span>
                 <span class="chip-count">${totalSales}</span>
             `;
             salesChip.addEventListener('click', () => {
@@ -1338,8 +1383,8 @@ async function renderImportedData() {
         if (sort.column === 'date') {
             cmp = (a.date || '').localeCompare(b.date || '');
         } else if (sort.column === 'employee') {
-            const nameA = window.getDisplayName(a.employee);
-            const nameB = window.getDisplayName(b.employee);
+            const nameA = a.employee || '';
+            const nameB = b.employee || '';
             cmp = nameA.localeCompare(nameB, 'it', { sensitivity: 'base', numeric: true });
         } else if (sort.column === 'skill') {
             cmp = (a.skill || '').localeCompare(b.skill || '', 'it', { sensitivity: 'base' });
@@ -1356,8 +1401,8 @@ async function renderImportedData() {
             if (sort.column !== 'date') {
                 cmp = (b.date || '').localeCompare(a.date || '');
             } else {
-                const nameA = window.getDisplayName(a.employee);
-                const nameB = window.getDisplayName(b.employee);
+                const nameA = a.employee || '';
+                const nameB = b.employee || '';
                 cmp = nameA.localeCompare(nameB, 'it', { sensitivity: 'base' });
             }
         }
@@ -1727,10 +1772,11 @@ function setupSettings() {
         });
     };
 
-    // Popola il select template nella toolbar di massa
+    // Popola il select template nella toolbar di massa (solo individuali)
     const populateBulkTemplateSelect = async () => {
         if (!bulkTemplateSelect) return;
-        const allTemplates = window.getTemplates ? await window.getTemplates() : await appDb.getSetting('stat_templates', [{ id: 'default', name: 'Default' }]);
+        const scope = window.TEMPLATE_SCOPE_INDIVIDUAL || 'individual';
+        const allTemplates = window.getTemplates ? await window.getTemplates(scope) : await appDb.getSetting('stat_templates_individual', await appDb.getSetting('stat_templates', [{ id: 'default', name: 'Default' }]));
         bulkTemplateSelect.innerHTML = '<option value="">Nessuno (Default)</option>';
         allTemplates.forEach(t => {
             const opt = document.createElement('option');
@@ -1905,7 +1951,8 @@ function setupSettings() {
         bulkToolbar.style.display = 'none';
         
         const allSkills = await getSkills();
-        const allTemplates = window.getTemplates ? await window.getTemplates() : await appDb.getSetting('stat_templates', [{ id: 'default', name: 'Default' }]);
+        const scope = window.TEMPLATE_SCOPE_INDIVIDUAL || 'individual';
+        const allTemplates = window.getTemplates ? await window.getTemplates(scope) : await appDb.getSetting('stat_templates_individual', await appDb.getSetting('stat_templates', [{ id: 'default', name: 'Default' }]));
         await populateBulkSkillSelect();
         await populateBulkTemplateSelect();
         const mappings = await appDb.getAll('anonymous_map', 'year', window.appState.activeYear);
@@ -1924,7 +1971,8 @@ function setupSettings() {
         addCollabBtn.addEventListener('click', async () => {
             const tbody = document.querySelector('#mapping-table tbody');
             const allSkills = await getSkills();
-            const allTemplates = window.getTemplates ? await window.getTemplates() : await appDb.getSetting('stat_templates', [{ id: 'default', name: 'Default' }]);
+            const scope = window.TEMPLATE_SCOPE_INDIVIDUAL || 'individual';
+            const allTemplates = window.getTemplates ? await window.getTemplates(scope) : await appDb.getSetting('stat_templates_individual', await appDb.getSetting('stat_templates', [{ id: 'default', name: 'Default' }]));
             const inputs = Array.from(document.querySelectorAll('.anon-id-input'));
             const maxId = inputs.reduce((max, inp) => Math.max(max, parseInt(inp.value) || 0), 0);
             
@@ -2015,7 +2063,7 @@ function setupSettings() {
         document.getElementById('import-backup-file').click();
     });
 
-    // Backup Export (3 tipi: completo, struttura, database)
+    // Backup Export (3 tipi: completo, struttura, database) — con opzione anonima
     const backupTypes = {
         'export-full-btn': { group: 'full', label: 'Completo' },
         'export-structure-btn': { group: 'structure', label: 'Struttura' },
@@ -2026,17 +2074,25 @@ function setupSettings() {
         if (!btn) return;
         btn.addEventListener('click', async () => {
             const type = backupTypes[id];
-            const json = await appDb.exportJSON(type.group);
+            const anonCb = document.getElementById('export-anonymous-checkbox');
+            const anonymous = !!(anonCb && anonCb.checked);
+            if (anonymous && type.group === 'structure') {
+                const ok = await appDialog.confirm('Il Backup Struttura non contiene dati né collaboratori: la modalità anonima non ha effetto. Vuoi procedere comunque?');
+                if (!ok) return;
+            }
+            const json = await appDb.exportJSON(type.group, anonymous);
             const blob = new Blob([json], {type: "application/json"});
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `TeamAnalysis_Backup_${type.label}_${new Date().toISOString().split('T')[0]}.json`;
+            const anonSuffix = anonymous ? '_Anonimo' : '';
+            a.download = `TeamAnalysis_Backup_${type.label}${anonSuffix}_${new Date().toISOString().split('T')[0]}.json`;
             a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 2000);
         });
     });
-    
-    // Backup Import
+
+    // Backup Import — se backup anonimo, blocca switch su anonimo
     document.getElementById('import-backup-file').addEventListener('change', (e) => {
         const file = e.target.files[0];
         if (!file) return;
@@ -2045,14 +2101,24 @@ function setupSettings() {
             try {
                 const parsed = JSON.parse(ev.target.result);
                 const type = (parsed.__meta && parsed.__meta.type) || 'sconosciuto';
+                const isAnonBackup = !!(parsed.__meta && parsed.__meta.anonymous);
                 await appDb.importJSON(JSON.stringify(parsed));
-                await appDialog.alert('Backup (' + type + ') ripristinato con successo!');
+                if (isAnonBackup) {
+                    try {
+                        await appDb.setSetting('isAnonymous', true);
+                        await appDb.setSetting('isAnonymousLocked', true);
+                    } catch (_) {}
+                    await appDialog.alert('Backup anonimo (' + type + ') ripristinato con successo! La modalità anonima è stata attivata e bloccata (nomi originali non disponibili).');
+                } else {
+                    await appDialog.alert('Backup (' + type + ') ripristinato con successo!');
+                }
                 location.reload();
             } catch (err) {
                 await appDialog.alert('Errore ripristino backup: ' + err);
             }
         };
         reader.readAsText(file);
+        e.target.value = '';
     });
 }
 
@@ -2819,7 +2885,7 @@ function updateWizardStepUI(step) {
             if (statiSection) statiSection.style.display = 'none';
             populateSkillsUI();
         } else if (wizardState.type === 'sales') {
-            if (titleEl) titleEl.textContent = 'Passaggio 2: Seleziona Tipo Report Sales';
+            if (titleEl) titleEl.textContent = 'Passaggio 2: Seleziona Tipo Report Vendite';
             if (descEl) descEl.textContent = 'Seleziona se intendi importare un report AOIT oppure Nuovi Abo & RET.';
             if (perfSection) perfSection.style.display = 'none';
             if (salesSection) salesSection.style.display = 'block';
@@ -3126,7 +3192,7 @@ function setupImportWizard() {
                     logImport(`Avvio importazione file ${wizardState.file.name} per lo skill "${selectedSkill}"...`);
                 } else if (wizardState.type === 'sales') {
                     targetSkillFilter = wizardState.salesType === 'aoit' ? 'AOIT' : 'Nuovi Abo';
-                    logImport(`Avvio importazione file ${wizardState.file.name} per Sales ("${targetSkillFilter}")...`);
+                    logImport(`Avvio importazione file ${wizardState.file.name} per Vendite ("${targetSkillFilter}")...`);
                 } else {
                     logImport(`Avvio importazione file ${wizardState.file.name} per Stati (tutti i collaboratori)...`);
                 }
@@ -3164,7 +3230,7 @@ function setupImportWizard() {
                     } else if (wizardState.type === 'sales') {
                         const salesSkill = wizardState.salesType === 'aoit' ? 'AOIT' : 'Nuovi Abo';
                         await appDb.deleteFromDate('sales', startDate, salesSkill);
-                        logImport(`Eliminati vecchi dati Sales ("${salesSkill}") da mese ${monthVal}/${window.appState.activeYear} in poi.`);
+                        logImport(`Eliminati vecchi dati Vendite ("${salesSkill}") da mese ${monthVal}/${window.appState.activeYear} in poi.`);
                     } else {
                         await appDb.deleteFromDate('stati', startDate);
                         logImport(`Eliminati vecchi dati Stati da mese ${monthVal}/${window.appState.activeYear} in poi.`);
@@ -3177,7 +3243,7 @@ function setupImportWizard() {
                 if (wizardState.type === 'performance') {
                     logMsg = `Importazione conclusa con successo! Registrati ${addedCount} record in Performance ("${selectedSkill}").`;
                 } else if (wizardState.type === 'sales') {
-                    logMsg = `Importazione conclusa con successo! Registrati ${addedCount} record in Sales.`;
+                    logMsg = `Importazione conclusa con successo! Registrati ${addedCount} record in Vendite.`;
                 } else {
                     logMsg = `Importazione conclusa con successo! Registrati ${addedCount} record in Stati.`;
                 }

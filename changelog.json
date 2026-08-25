@@ -1,5 +1,13 @@
 [
   {
+    "version": "v1.27",
+    "date": "2026-08-25",
+    "novita": [
+      "Backup: esportazione anonima con ID collaboratori e blocco automatico in anonimo all'importazione"
+    ],
+    "bugfix": []
+  },
+  {
     "version": "v1.26",
     "date": "2026-08-21",
     "novita": [

@@ -1,6 +1,6 @@
 {
-  "version": "v1.26",
-  "date": "2026-08-21",
-  "commit": "4947ce1",
-  "description": "Database Tabella: header e colonne fisse opache con ordinamento A-Z al click"
+  "version": "v1.27",
+  "date": "2026-08-25",
+  "commit": "3483f33",
+  "description": "Backup: esportazione anonima con ID collaboratori e blocco automatico in anonimo all'importazione"
 }

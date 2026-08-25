@@ -432,15 +432,86 @@ const db = {
     },
 
     // Backup to JSON: group = 'full' (tutto) | 'structure' (template/grafici, senza dati e collaboratori) | 'database' (solo dati e collaboratori)
-    exportJSON: async function(group = 'full') {
+    // Se anonymous è true, esporta i nomi già sostituiti con Collab. X (ID da Collaboratori) e marca __meta.anonymous
+    exportJSON: async function(group = 'full', anonymous = false) {
         const stores = this.backupGroups[group] || this.backupGroups.full;
         const backup = {};
-        backup.__meta = { type: group, exportedAt: new Date().toISOString() };
-        
+        backup.__meta = { type: group, exportedAt: new Date().toISOString(), anonymous: !!anonymous };
+
         for (const storeName of stores) {
             backup[storeName] = await this.getAll(storeName);
         }
-        
+
+        if (anonymous) {
+            const anonMapRaw = backup['anonymous_map'] || [];
+            const realToAnon = {};
+            anonMapRaw.forEach(m => { if (m.realName) realToAnon[m.realName] = m.anonId; });
+            const toAnonName = (anonId) => `Collab. ${anonId}`;
+
+            ['performance', 'sales', 'stati'].forEach(s => {
+                if (Array.isArray(backup[s])) {
+                    backup[s] = backup[s].map(rec => {
+                        const copy = { ...rec, data: rec.data ? { ...rec.data } : rec.data };
+                        const anonId = realToAnon[copy.employee];
+                        if (copy.employee && anonId !== undefined && anonId !== null && anonId !== '') {
+                            const anonName = toAnonName(anonId);
+                            copy.employee = anonName;
+                            const skill = copy.skill || '';
+                            const product = (copy.data && copy.data.Product) ? copy.data.Product : skill;
+                            const isSales = copy.category === 'sales' || (copy.data && copy.data.Product);
+                            copy.dedupKey = isSales ? `sales|${anonName}|${copy.date}|${product}` : `perf|${anonName}|${copy.date}|${skill}`;
+                        }
+                        return copy;
+                    });
+                }
+            });
+
+            if (Array.isArray(backup['goals'])) {
+                backup['goals'] = backup['goals'].map(g => {
+                    const copy = { ...g };
+                    const emp = copy.employee;
+                    const anonId = emp ? realToAnon[emp] : undefined;
+                    if (emp && anonId !== undefined && anonId !== null && anonId !== '') {
+                        const anonName = toAnonName(anonId);
+                        copy.employee = anonName;
+                        if (typeof copy.id === 'string' && emp) {
+                            copy.id = copy.id.split(emp).join(anonName);
+                        }
+                    }
+                    return copy;
+                });
+            }
+
+            if (Array.isArray(backup['anonymous_map'])) {
+                backup['anonymous_map'] = backup['anonymous_map'].map(m => ({
+                    ...m,
+                    realName: toAnonName(m.anonId)
+                }));
+            }
+
+            if (Array.isArray(backup['settings'])) {
+                let hasAnon = false;
+                let hasLocked = false;
+                backup['settings'] = backup['settings'].map(s => {
+                    if (s.key === 'isAnonymous') { hasAnon = true; return { key: 'isAnonymous', value: true }; }
+                    if (s.key === 'isAnonymousLocked') { hasLocked = true; return { key: 'isAnonymousLocked', value: true }; }
+                    // anonimizza chiavi per-employee (es. ind_goals_config_Nome Cognome)
+                    if (typeof s.key === 'string') {
+                        let newKey = s.key;
+                        Object.keys(realToAnon).forEach(real => {
+                            if (newKey.includes(real)) newKey = newKey.split(real).join(toAnonName(realToAnon[real]));
+                        });
+                        if (newKey !== s.key) return { key: newKey, value: s.value };
+                    }
+                    return s;
+                });
+                if (!hasAnon) backup['settings'].push({ key: 'isAnonymous', value: true });
+                if (!hasLocked) backup['settings'].push({ key: 'isAnonymousLocked', value: true });
+            }
+
+            // custom_stats e dashboard_widgets normalmente non contengono nomi reali; nessun trattamento
+        }
+
         return JSON.stringify(backup);
     },
     
