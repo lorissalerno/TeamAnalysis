@@ -10,8 +10,8 @@
     const LAST_CHECK_KEY = 'version_last_check';
     const DEFAULT_REPO = 'lorissalerno/TeamAnalysis';
     // Fallback incorporato per apertura via file:// (fetch bloccato) — aggiornato da bump-version.js
-    const EMBEDDED_VERSION = {"version":"v1.27","date":"2026-08-25","commit":"f4d9c6a","description":"Barra superiore per avviso aggiornamento disponibile rilevato automaticamente"};
-    const EMBEDDED_CHANGELOG = [{"version":"v1.27","date":"2026-08-25","novita":["Backup: esportazione anonima con ID collaboratori e blocco automatico in anonimo all'importazione","Grafici barre/linee: linea obiettivo con colore simile alla metrica","Statistiche: paragone tra Skill per confrontare la stessa metrica su skill diverse (grafici e tabelle)","Barra superiore per avviso aggiornamento disponibile rilevato automaticamente"],"bugfix":[],"commit":"f4d9c6a"},{"version":"v1.26","date":"2026-08-21","novita":["Database: nuova vista Tabella pivot (collaboratore × mese) con switch Lista/Tabella","Tabella: evidenziazione sforamenti tolleranze e ordinamento A-Z","Grafici a torta: toggle centro % e CHF","Avviso backup prima di chiudere il browser","Impostazioni: controllo aggiornamenti automatico da GitHub","Obiettivi Vendita: modifica skill in tabella","Changelog e README auto-aggiornati e divisi in Novità/BugFix"],"bugfix":["Fix filtri e visualizzazione torte (skill vendite, origine Stati, conversione barra↔torta)","Fix origine dati Vendita: tabella Obiettivi e anteprima","Fix popup backup e altezza riquadri"],"commit":"4947ce1"},{"version":"v1.15","date":"2026-08-20","novita":["Nuova categoria Stati per import, obiettivi e statistiche","Storico modifiche con data e conservazione 30 giorni","Obiettivi Stati: calcolo efficienza con target e tolleranza","Obiettivi: metrica di influenza attivabile quando serve"],"bugfix":["Tab Obiettivi rimane selezionato dopo il reload","Titoli obiettivi più puliti senza prefissi inutili"]},{"version":"v1.14","date":"2026-08-18","novita":["Gestione Skill completa: crea, rinomina ed elimina con controllo dati","Finestre di conferma più chiare al posto dei popup del browser"],"bugfix":["Avviso se elimini uno Skill usato da un solo collaboratore"]},{"version":"v1.13","date":"2026-08-17","novita":["Dashboard: obiettivi Sales di team per ogni Skill"],"bugfix":[]}];
+    const EMBEDDED_VERSION = {"version": "v1.27", "date": "2026-08-25", "commit": "9c3978b", "description": "Fix tasto Scarica aggiornamento: ora scarica ZIP su file:// e forza reload con bypass cache su http(s)"};
+    const EMBEDDED_CHANGELOG = [{"version": "v1.27", "date": "2026-08-25", "novita": ["Backup: esportazione anonima con ID collaboratori e blocco automatico in anonimo all'importazione", "Grafici barre/linee: linea obiettivo con colore simile alla metrica", "Statistiche: paragone tra Skill per confrontare la stessa metrica su skill diverse (grafici e tabelle)", "Barra superiore per avviso aggiornamento disponibile rilevato automaticamente"], "bugfix": ["Fix tasto Scarica aggiornamento: ora scarica ZIP su file:// e forza reload con bypass cache su http(s)"], "commit": "9c3978b"}, {"version": "v1.26", "date": "2026-08-21", "novita": ["Database: nuova vista Tabella pivot (collaboratore × mese) con switch Lista/Tabella", "Tabella: evidenziazione sforamenti tolleranze e ordinamento A-Z", "Grafici a torta: toggle centro % e CHF", "Avviso backup prima di chiudere il browser", "Impostazioni: controllo aggiornamenti automatico da GitHub", "Obiettivi Vendita: modifica skill in tabella", "Changelog e README auto-aggiornati e divisi in Novità/BugFix"], "bugfix": ["Fix filtri e visualizzazione torte (skill vendite, origine Stati, conversione barra↔torta)", "Fix origine dati Vendita: tabella Obiettivi e anteprima", "Fix popup backup e altezza riquadri"], "commit": "4947ce1"}, {"version": "v1.15", "date": "2026-08-20", "novita": ["Nuova categoria Stati per import, obiettivi e statistiche", "Storico modifiche con data e conservazione 30 giorni", "Obiettivi Stati: calcolo efficienza con target e tolleranza", "Obiettivi: metrica di influenza attivabile quando serve"], "bugfix": ["Tab Obiettivi rimane selezionato dopo il reload", "Titoli obiettivi più puliti senza prefissi inutili"]}, {"version": "v1.14", "date": "2026-08-18", "novita": ["Gestione Skill completa: crea, rinomina ed elimina con controllo dati", "Finestre di conferma più chiare al posto dei popup del browser"], "bugfix": ["Avviso se elimini uno Skill usato da un solo collaboratore"]}, {"version": "v1.13", "date": "2026-08-17", "novita": ["Dashboard: obiettivi Sales di team per ogni Skill"], "bugfix": []}];
 
     let localVersion = null;
     let changelogData = null;
@@ -286,14 +286,43 @@
         }
     }
 
+    async function performUpdateAction() {
+        const repo = await getGithubRepo();
+        const isFile = location.protocol === 'file:';
+        if (isFile) {
+            const zipUrl = 'https://github.com/' + repo + '/archive/refs/heads/main.zip';
+            try { window.open(zipUrl, '_blank'); } catch(e) { location.href = zipUrl; }
+            if (window.appDialog) await window.appDialog.alert('Download avviato da GitHub (' + repo + '). Sostituisci i file locali con quelli del file ZIP scaricato, poi ricarica la pagina.');
+            else alert('Download avviato: sostituisci i file locali con quelli del ZIP scaricato da GitHub.');
+            return;
+        }
+        // http(s) - prova a forzare aggiornamento bypassando cache
+        try {
+            if ('caches' in window) {
+                const keys = await caches.keys();
+                await Promise.all(keys.map(function(k){ return caches.delete(k); }));
+            }
+        } catch(e) {}
+        try { await fetch(window.location.href, { cache: 'reload' }); } catch(e) {}
+        // Aggiunge cache-bust e ricarica
+        try {
+            const url = new URL(window.location.href);
+            url.searchParams.set('_upd', Date.now().toString());
+            window.location.href = url.toString();
+        } catch(e) {
+            location.href = location.href + (location.href.indexOf('?') === -1 ? '?' : '&') + '_upd=' + Date.now();
+        }
+        setTimeout(function(){ try { location.reload(); } catch(e){} }, 400);
+    }
+
     async function handleCheckUpdates() {
         const btn = document.getElementById('check-updates-btn');
         const statusEl = document.getElementById('update-status');
         const lastCheckEl = document.getElementById('update-last-check');
         const githubLink = document.getElementById('github-open-link');
-        // Se il bottone è già in modalità "scarica", il click scarica (reload)
+        // Se il bottone è già in modalità "scarica", il click scarica davvero
         if (btn && btn.dataset.mode === 'download') {
-            location.reload();
+            await performUpdateAction();
             return;
         }
         if (btn) { btn.disabled = true; }
@@ -441,7 +470,7 @@
         const dismissBtn = document.getElementById('update-banner-dismiss');
         const actionBtn = document.getElementById('update-banner-action');
         if (dismissBtn) dismissBtn.addEventListener('click', function(){ hideUpdateBanner(true); });
-        if (actionBtn) actionBtn.addEventListener('click', function(){ location.reload(); });
+        if (actionBtn) actionBtn.addEventListener('click', function(){ performUpdateAction(); });
     }
     async function autoCheckAndShowBanner() {
         try {

@@ -8,8 +8,10 @@
       "Statistiche: paragone tra Skill per confrontare la stessa metrica su skill diverse (grafici e tabelle)",
       "Barra superiore per avviso aggiornamento disponibile rilevato automaticamente"
     ],
-    "bugfix": [],
-    "commit": "f4d9c6a"
+    "bugfix": [
+      "Fix tasto Scarica aggiornamento: ora scarica ZIP su file:// e forza reload con bypass cache su http(s)"
+    ],
+    "commit": "9c3978b"
   },
   {
     "version": "v1.26",

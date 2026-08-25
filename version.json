@@ -1,6 +1,6 @@
 {
   "version": "v1.27",
   "date": "2026-08-25",
-  "commit": "f4d9c6a",
-  "description": "Barra superiore per avviso aggiornamento disponibile rilevato automaticamente"
+  "commit": "9c3978b",
+  "description": "Fix tasto Scarica aggiornamento: ora scarica ZIP su file:// e forza reload con bypass cache su http(s)"
 }
