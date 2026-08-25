@@ -174,9 +174,20 @@
         if (max !== null && v > max) inside = false;
         return inside ? 'tol' : 'over';
     }
+    function isZeroVal(v) {
+        if (v === null || v === undefined || v === '') return false;
+        // rimuove % e spazi, gestisce formato europeo 1.234,56 -> 1234.56 già normalizzato con replace virgola
+        const s = String(v).trim().replace(/\s|%/g, '');
+        if (s === '' || s === '-') return false;
+        const n = parseFloat(s.replace(',', '.'));
+        return !isNaN(n) && n === 0;
+    }
     function cellClassAndTitle(rawVal, goal) {
         const status = evalGoalStatus(rawVal, goal);
-        if (!status) return { cls: '', title: goal ? `Target ${goal.target}` : '' };
+        if (!status) {
+            if (isZeroVal(rawVal)) return { cls: 'db-pivot-zero', title: goal ? `Target ${goal.target} — valore 0` : 'Valore 0' };
+            return { cls: '', title: goal ? `Target ${goal.target}` : '' };
+        }
         const range = computeRangeLocal(goal);
         const fmt = n => n === null || n === undefined ? '∞' : String(Math.round(n));
         let rangeLbl = '';

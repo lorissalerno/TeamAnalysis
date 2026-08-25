@@ -1,6 +1,6 @@
 {
   "version": "v1.27",
   "date": "2026-08-25",
-  "commit": "cdd915d",
-  "description": "Tabella Database: colonne Nomi e Mesi con tinte differenziate"
+  "commit": "74135d4",
+  "description": "Database Tabella: colonna nomi/mesi con tinta leggera come metriche e valori zero sbiaditi"
 }
