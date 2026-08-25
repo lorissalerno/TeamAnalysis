@@ -31,17 +31,16 @@ Cronologia raggruppata per giorno e versione — stesso sistema del riquadro **N
 
 **Novità**
 - Backup: esportazione anonima con ID collaboratori e blocco automatico in anonimo all'importazione
-- Grafici barre/linee: linea obiettivo con colore simile alla metrica
 - Statistiche: paragone tra Skill per confrontare la stessa metrica su skill diverse (grafici e tabelle)
 - Barra superiore per avviso aggiornamento disponibile rilevato automaticamente
 - Vista Database Tabella: pulsante schermo intero per la pivot
-- Database Tabella: colonna nomi/mesi con tinta leggera come metriche e valori zero sbiaditi
-- Database Tabella: colonne nomi e mesi stesso colore delle metriche
-- Database Tabella: celle Nomi/Mesi opache stesso colore delle intestazioni
+- Statistiche: pulsante schermo intero e scarica (HTML, JPG, PDF, Excel, CSV)
 
 **BugFix**
 - Fix tasto Scarica aggiornamento: ora scarica ZIP su file:// e forza reload con bypass cache su http(s)
 - Fix import Backup Completo: sostituzione totale invece di raddoppio dati
+- Export: esclusi pulsanti azione (modifica/elimina/fullscreen/scarica) dagli export HTML/JPG/PDF
+- Export tabella JPG/PDF: fix taglio a metà (overflow espanso per tabelle dati)
 
 ### v1.26 — 21/08/2026
 
