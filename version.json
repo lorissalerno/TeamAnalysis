@@ -1,6 +1,6 @@
 {
   "version": "v1.27",
   "date": "2026-08-25",
-  "commit": "3483f33",
-  "description": "Backup: esportazione anonima con ID collaboratori e blocco automatico in anonimo all'importazione"
+  "commit": "7478800",
+  "description": "Grafici barre/linee: linea obiettivo con colore simile alla metrica"
 }
