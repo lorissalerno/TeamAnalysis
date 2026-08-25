@@ -1026,6 +1026,33 @@ input:checked + .slider:before {
 .db-pivot-card {
     padding: 20px;
 }
+.db-pivot-fullscreen-btn:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: var(--bg-surface-hover);
+}
+.db-pivot-card:fullscreen {
+    overflow: auto;
+    padding: 20px;
+    background: var(--bg-surface);
+    width: 100vw;
+    max-width: 100vw;
+}
+.db-pivot-card:fullscreen .db-pivot-scroll {
+    max-height: calc(100vh - 90px);
+}
+.db-pivot-card.db-pivot-fullscreen-fallback {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    overflow: auto;
+    border-radius: 0;
+    max-height: 100vh;
+    background: var(--bg-surface);
+}
+.db-pivot-card.db-pivot-fullscreen-fallback .db-pivot-scroll {
+    max-height: calc(100vh - 90px);
+}
 .db-pivot-toolbar {
     display: flex;
     align-items: center;

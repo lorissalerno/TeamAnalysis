@@ -626,6 +626,55 @@
         }
     }
 
+    function isDbPivotFullscreen() {
+        const card = document.getElementById('db-pivot-card');
+        if (!card) return false;
+        return !!document.fullscreenElement || card.classList.contains('db-pivot-fullscreen-fallback');
+    }
+    function updateFullscreenBtn() {
+        const btn = document.getElementById('db-pivot-fullscreen-btn');
+        if (!btn) return;
+        const fs = isDbPivotFullscreen();
+        const label = btn.querySelector('.db-pivot-fs-label');
+        const iconEnter = btn.querySelector('.db-pivot-fs-icon-enter');
+        const iconExit = btn.querySelector('.db-pivot-fs-icon-exit');
+        if (label) label.textContent = fs ? 'Esci da schermo intero' : 'Passa a schermo intero';
+        btn.title = fs ? 'Esci da schermo intero (Esc)' : 'Passa a schermo intero';
+        if (iconEnter) iconEnter.style.display = fs ? 'none' : '';
+        if (iconExit) iconExit.style.display = fs ? '' : 'none';
+    }
+    async function toggleDbPivotFullscreen() {
+        const card = document.getElementById('db-pivot-card');
+        if (!card) return;
+        const isFs = !!document.fullscreenElement;
+        const isFallback = card.classList.contains('db-pivot-fullscreen-fallback');
+        if (isFs || isFallback) {
+            if (isFs && document.exitFullscreen) {
+                try { await document.exitFullscreen(); } catch(e) {}
+            }
+            card.classList.remove('db-pivot-fullscreen-fallback');
+            document.body.style.overflow = '';
+            updateFullscreenBtn();
+            setTimeout(applyPivotColWidths, 80);
+            return;
+        }
+        if (card.requestFullscreen) {
+            try {
+                await card.requestFullscreen();
+                updateFullscreenBtn();
+                setTimeout(applyPivotColWidths, 120);
+                return;
+            } catch(e) {
+                // fallback sotto
+            }
+        }
+        card.classList.add('db-pivot-fullscreen-fallback');
+        document.body.style.overflow = 'hidden';
+        updateFullscreenBtn();
+        setTimeout(applyPivotColWidths, 80);
+    }
+    window.toggleDbPivotFullscreen = toggleDbPivotFullscreen;
+
     window.renderDatabasePivot = renderDatabasePivot;
     window.setDbView = setDbView;
 
@@ -656,6 +705,27 @@
             if (!window.appState || window.appState.dbViewMode !== 'pivot') return;
             clearTimeout(pivotResizeTimer);
             pivotResizeTimer = setTimeout(applyPivotColWidths, 120);
+        });
+
+        const fsBtn = document.getElementById('db-pivot-fullscreen-btn');
+        if (fsBtn) fsBtn.addEventListener('click', toggleDbPivotFullscreen);
+        document.addEventListener('fullscreenchange', () => {
+            const card = document.getElementById('db-pivot-card');
+            if (!document.fullscreenElement && card) card.classList.remove('db-pivot-fullscreen-fallback');
+            if (!document.fullscreenElement) document.body.style.overflow = '';
+            updateFullscreenBtn();
+            setTimeout(applyPivotColWidths, 80);
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && isDbPivotFullscreen()) {
+                const card = document.getElementById('db-pivot-card');
+                if (card && card.classList.contains('db-pivot-fullscreen-fallback')) {
+                    card.classList.remove('db-pivot-fullscreen-fallback');
+                    document.body.style.overflow = '';
+                    updateFullscreenBtn();
+                    setTimeout(applyPivotColWidths, 80);
+                }
+            }
         });
     });
 })();

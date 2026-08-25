@@ -1,6 +1,6 @@
 {
   "version": "v1.27",
   "date": "2026-08-25",
-  "commit": "e0f037d",
-  "description": "Fix import Backup Completo: sostituzione totale invece di raddoppio dati"
+  "commit": "d7a72d4",
+  "description": "Vista Database Tabella: pulsante schermo intero per la pivot"
 }

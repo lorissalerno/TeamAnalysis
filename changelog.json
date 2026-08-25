@@ -6,13 +6,14 @@
       "Backup: esportazione anonima con ID collaboratori e blocco automatico in anonimo all'importazione",
       "Grafici barre/linee: linea obiettivo con colore simile alla metrica",
       "Statistiche: paragone tra Skill per confrontare la stessa metrica su skill diverse (grafici e tabelle)",
-      "Barra superiore per avviso aggiornamento disponibile rilevato automaticamente"
+      "Barra superiore per avviso aggiornamento disponibile rilevato automaticamente",
+      "Vista Database Tabella: pulsante schermo intero per la pivot"
     ],
     "bugfix": [
       "Fix tasto Scarica aggiornamento: ora scarica ZIP su file:// e forza reload con bypass cache su http(s)",
       "Fix import Backup Completo: sostituzione totale invece di raddoppio dati"
     ],
-    "commit": "e0f037d"
+    "commit": "d7a72d4"
   },
   {
     "version": "v1.26",

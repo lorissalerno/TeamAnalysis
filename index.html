@@ -317,6 +317,11 @@
                     <span style="font-size:0.82rem; color:var(--text-muted);">A sinistra collaboratore × mese, in alto tutte le metriche. Stessi filtri della vista Lista.</span>
                     <span id="db-pivot-year-badge" class="badge" style="font-size:0.7rem;"></span>
                     <span id="db-pivot-counter" style="font-size:0.78rem; color:var(--text-muted);"></span>
+                    <button type="button" id="db-pivot-fullscreen-btn" class="db-pivot-fullscreen-btn" title="Passa a schermo intero" style="margin-left:auto; display:inline-flex; align-items:center; gap:6px; padding:6px 12px; font-size:0.8rem; font-weight:600; border-radius:6px; border:1px solid var(--border); background:var(--bg-base); color:var(--text-main); cursor:pointer; font-family:var(--font-family); transition: all 0.18s ease;">
+                        <svg class="db-pivot-fs-icon-enter" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                        <svg class="db-pivot-fs-icon-exit" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                        <span class="db-pivot-fs-label">Passa a schermo intero</span>
+                    </button>
                 </div>
                 <div id="db-pivot-container" style="display:block;">
                     <div class="db-pivot-empty">Caricamento tabelle...</div>
