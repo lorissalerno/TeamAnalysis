@@ -9,9 +9,10 @@
       "Barra superiore per avviso aggiornamento disponibile rilevato automaticamente"
     ],
     "bugfix": [
-      "Fix tasto Scarica aggiornamento: ora scarica ZIP su file:// e forza reload con bypass cache su http(s)"
+      "Fix tasto Scarica aggiornamento: ora scarica ZIP su file:// e forza reload con bypass cache su http(s)",
+      "Fix import Backup Completo: sostituzione totale invece di raddoppio dati"
     ],
-    "commit": "9c3978b"
+    "commit": "e0f037d"
   },
   {
     "version": "v1.26",

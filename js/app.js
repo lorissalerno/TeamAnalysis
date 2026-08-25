@@ -2103,6 +2103,13 @@ function setupSettings() {
                 const parsed = JSON.parse(ev.target.result);
                 const type = (parsed.__meta && parsed.__meta.type) || 'sconosciuto';
                 const isAnonBackup = !!(parsed.__meta && parsed.__meta.anonymous);
+                if (type === 'full') {
+                    const ok = await appDialog.confirm('Stai per importare un Backup Completo: tutti i dati attuali verranno cancellati e sostituiti con quelli del file. Vuoi continuare?');
+                    if (!ok) { e.target.value = ''; return; }
+                } else if (type === 'database') {
+                    const ok2 = await appDialog.confirm('Importare il Backup Database sostituirà tutti i dati performance/vendite e i collaboratori. Continuare?');
+                    if (!ok2) { e.target.value = ''; return; }
+                }
                 await appDb.importJSON(JSON.stringify(parsed));
                 if (isAnonBackup) {
                     try {

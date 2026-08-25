@@ -37,6 +37,7 @@ Cronologia raggruppata per giorno e versione — stesso sistema del riquadro **N
 
 **BugFix**
 - Fix tasto Scarica aggiornamento: ora scarica ZIP su file:// e forza reload con bypass cache su http(s)
+- Fix import Backup Completo: sostituzione totale invece di raddoppio dati
 
 ### v1.26 — 21/08/2026
 

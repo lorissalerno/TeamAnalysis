@@ -515,23 +515,60 @@ const db = {
         return JSON.stringify(backup);
     },
     
-    // Import from JSON (importa solo gli store presenti nel file)
+    // Import from JSON — sostituzione totale: quando il backup è "full" cancella
+    // completamente il contenuto locale prima di importare, evitando raddoppi
     importJSON: async function(jsonString) {
+        await this._ensureDb();
         const backup = JSON.parse(jsonString);
-        const stores = Object.keys(backup).filter(s => s !== '__meta');
-        
-        return new Promise((resolve, reject) => {
-            const transaction = this._db.transaction(stores, 'readwrite');
-            
-            stores.forEach(storeName => {
-                const store = transaction.objectStore(storeName);
-                store.clear(); // Clear existing
-                backup[storeName].forEach(item => store.put(item));
+        const metaType = (backup.__meta && backup.__meta.type) || 'full';
+        const storesInFile = Object.keys(backup).filter(s => s !== '__meta' && this._db.objectStoreNames.contains(s));
+
+        // Determina quali store vanno svuotati prima dell'import
+        let storesToClear;
+        if (metaType === 'full') {
+            // Full: svuota tutto (dati + struttura + settings) per sostituzione 1:1
+            const allKnown = [...this.backupGroups.full, 'import_logs'];
+            storesToClear = allKnown.filter(s => this._db.objectStoreNames.contains(s));
+        } else if (metaType === 'database') {
+            storesToClear = this.backupGroups.database.filter(s => this._db.objectStoreNames.contains(s));
+        } else if (metaType === 'structure') {
+            storesToClear = this.backupGroups.structure.filter(s => this._db.objectStoreNames.contains(s));
+        } else {
+            // Legacy o tipo sconosciuto: svuota solo gli store contenuti nel file
+            storesToClear = storesInFile;
+        }
+        // Assicura che tutti gli store del file siano comunque svuotati
+        storesInFile.forEach(s => { if (!storesToClear.includes(s)) storesToClear.push(s); });
+
+        // Fase 1: clear sequenziale per store (transaction dedicata per evitare interleaving clear/put)
+        for (const storeName of storesToClear) {
+            if (!this._db.objectStoreNames.contains(storeName)) continue;
+            await new Promise((resolve, reject) => {
+                const tx = this._db.transaction([storeName], 'readwrite');
+                const store = tx.objectStore(storeName);
+                const req = store.clear();
+                req.onerror = () => reject(req.error);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+                tx.onabort = () => reject(tx.error || new Error('Transaction aborted clear ' + storeName));
             });
-            
-            transaction.oncomplete = () => resolve();
-            transaction.onerror = () => reject(transaction.error);
-        });
+        }
+
+        // Fase 2: inserimento dati dal file (uno store per volta)
+        for (const storeName of storesInFile) {
+            const items = backup[storeName];
+            if (!Array.isArray(items) || items.length === 0) continue;
+            await new Promise((resolve, reject) => {
+                const tx = this._db.transaction([storeName], 'readwrite');
+                const store = tx.objectStore(storeName);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+                tx.onabort = () => reject(tx.error || new Error('Transaction aborted put ' + storeName));
+                items.forEach(item => {
+                    try { store.put(item); } catch (e) {}
+                });
+            });
+        }
     },
 
     addImportLog: function(text, isError = false, type = 'Import') {
